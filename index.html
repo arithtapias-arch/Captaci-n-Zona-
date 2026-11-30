@@ -455,12 +455,12 @@ async function saveForm(next){
 }
 function visit(old,d,h){const a=old?.recordatorio||'',b=old?.recordatorioHora||'';d=d||'';h=h||'';if(a===d&&b===h)return null;const L=(x,y)=>fmt(x)+(y?' '+y:'');const texto=d&&!a?`Visita programada para ${L(d,h)}`:d?`Visita reprogramada: ${L(a,b)} → ${L(d,h)}`:a?`Recordatorio completado o eliminado (${L(a,b)})`:'';return texto?{texto,fecha:when(Date.now()),ts:Date.now()}:null}
 function detail(k,r){
- const s=score(k,r),tl=[...(r.notasSeguimiento||[]).map(n=>({ts:n.ts,f:n.fecha,t:(n.tipo&&n.tipo!=='nota'?n.tipo+': ':'')+n.texto})),...(r.historialVisitas||[]).map(n=>({ts:n.ts,f:n.fecha,t:n.texto})),...(r.historialEstados||[]).map(n=>({ts:n.ts,f:when(n.ts),t:`Estado: ${E[k][n.de]?.[0]||'-'} → ${E[k][n.a]?.[0]||n.a}`}))].sort((a,b)=>(b.ts||0)-(a.ts||0));
+ const s=score(k,r),tl=[...(r.notasSeguimiento||[]).map(n=>({ts:n.ts,f:n.fecha,t:(n.tipo&&n.tipo!=='nota'?n.tipo+(n.viviendaId?' · '+vName(n.viviendaId):'')+': ':'')+n.texto})),...(r.historialVisitas||[]).map(n=>({ts:n.ts,f:n.fecha,t:n.texto})),...(r.historialEstados||[]).map(n=>({ts:n.ts,f:when(n.ts),t:`Estado: ${E[k][n.de]?.[0]||'-'} → ${E[k][n.a]?.[0]||n.a}`}))].sort((a,b)=>(b.ts||0)-(a.ts||0));
  const skip=['estado','noContactar','notas','viviendaId'],rows=FORM[k].filter(f=>f[0]!=='#'&&!skip.includes(f[0])&&r[f[0]]).map(f=>{let v=r[f[0]];if(f[2]==='date')v=fmt(v);if(v===true)v='Sí';if(f[2]==='select')v=f[3]().find(o=>o[0]===v)?.[1]||v;const u=f[2]==='url'&&safeUrl(v);return `<div class="line"><span class="mute small">${f[1].replace(' *','')}</span><span style="overflow-wrap:anywhere;text-align:right">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">Ver anuncio</a>`:esc(v)}</span></div>`}).join('');
  const mt=matches().filter(m=>k==='leads'?m.l.id===r.id:k==='viviendas'?m.v.id===r.id:false).slice(0,6),ints=k==='viviendas'?S.leads.filter(l=>l.viviendaId===r.id):[];
  const prom=(k==='fichas'&&r.estado==='captado')||(k==='leads'&&sells(r)&&(r.estado==='cerrado'||r.promovidoA));
  modal(`<div class="between"><div><h1>${esc(name(k,r))}</h1><p class="mute">${esc(sub(k,r))}</p>${tag(k,r)} <span class="tag">Responsable: ${esc(ownerName(r))}</span></div>${ring(k,r)}</div>
- <div class="row" style="margin:16px 0">${contactBtns(k,r)}${can(k,r)?`<button class="btn p s" data-a="log" ${attrs(k,r)}>Registrar</button><button class="btn s" data-a="edit" ${attrs(k,r)}>Editar</button>`:'<span class="mute small">Propiedad de un compañero: solo lectura.</span>'}${k==='viviendas'?`${can(k,r)?`<button class="btn s" data-a="fotos" ${attrs(k,r)}>Fotos</button>`:''}<button class="btn s" data-a="ficha" ${attrs(k,r)}>Ficha para clientes</button>${r.estado==='en-venta'?`<button class="btn s" data-a="weblinks" ${attrs(k,r)}>Enlaces web</button>`:''}`:''}${r[dateF[k][0]]?calBtns(k,r):''}${k==='leads'&&can(k,r)&&!isP(r)&&!isV(r)?`<button class="btn s" data-a="toOwner" ${attrs(k,r)}>Pasar a propietario</button>`:''}${prom?`<button class="btn s" data-a="promote" ${attrs(k,r)}>${r.promovidoA?'Ver propiedad':'Pasar a Propiedades'}</button>`:''}</div>
+ <div class="row" style="margin:16px 0">${contactBtns(k,r)}${can(k,r)?`<button class="btn p s" data-a="log" ${attrs(k,r)}>Registrar</button><button class="btn s" data-a="edit" ${attrs(k,r)}>Editar</button>`:'<span class="mute small">Propiedad de un compañero: solo lectura.</span>'}${k==='viviendas'?`${can(k,r)?`<button class="btn s" data-a="fotos" ${attrs(k,r)}>Fotos</button>`:''}<button class="btn s" data-a="ficha" ${attrs(k,r)}>Ficha para clientes</button>${can(k,r)?`<button class="btn s" data-a="informe" ${attrs(k,r)}>Informe PDF</button>`:''}${r.estado==='en-venta'?`<button class="btn s" data-a="weblinks" ${attrs(k,r)}>Enlaces web</button>`:''}`:''}${r[dateF[k][0]]?calBtns(k,r):''}${k==='leads'&&can(k,r)&&!isP(r)&&!isV(r)?`<button class="btn s" data-a="toOwner" ${attrs(k,r)}>Pasar a propietario</button>`:''}${prom?`<button class="btn s" data-a="promote" ${attrs(k,r)}>${r.promovidoA?'Ver propiedad':'Pasar a Propiedades'}</button>`:''}</div>
  <section class="card" ${can(k,r)?'':'hidden'}><h3>Por qué esta prioridad (${s.v}/100)</h3>${s.why.map(([n,t])=>`<div class="line"><span>${esc(t)}</span><b>${n>0?'+':''}${n}</b></div>`).join('')}<p class="small mute">Parte de 20 puntos. Ordena tu trabajo; no es una probabilidad de cierre.</p></section>
  ${r.notas?`<section class="card" style="margin-top:12px;white-space:pre-wrap">${esc(r.notas)}</section>`:''}<section class="card" style="margin-top:12px">${rows||'Sin más datos'}</section>
  ${ints.length?`<section class="card" style="margin-top:12px"><h3>Interesados</h3>${ints.map(l=>`<button class="line" data-a="open" ${attrs('leads',l)}><span>${esc(name('leads',l))}</span>${tag('leads',l)}</button>`).join('')}</section>`:''}
@@ -469,12 +469,13 @@ function detail(k,r){
  <div class="foot">${can(k,r)?`<button class="btn d" data-a="del" ${attrs(k,r)}>Eliminar</button>`:''}<button class="btn" data-a="close">Cerrar</button></div>`);
 }
 function logForm(k,r){
- const d=r[dateF[k][0]]||'';modal(`<h2>Registrar: ${esc(name(k,r))}</h2><div class="form" style="margin-top:16px"><label>Qué hiciste<select id="lt">${['Llamada','WhatsApp','Visita','Email','Instagram'].map(x=>`<option>${x}</option>`).join('')}<option value="nota">Solo una nota</option></select></label><label>Estado<select id="ls">${r.estado?'':'<option value="">-</option>'}${Object.keys(E[k]).map(e=>`<option value="${e}" ${e===r.estado?'selected':''}>${esc(label(k,{...r,estado:e}))}</option>`).join('')}</select></label><label class="w6">Qué pasó<textarea id="lx"></textarea></label><label class="w3">Próximo paso<input type="date" id="ld" value="${d>iso()?d:''}"></label><label class="w3">Hora<input type="time" id="lh" value="${d>iso()?esc(r[dateF[k][1]]||''):''}"></label><div class="row w6">${[[1,'Mañana'],[3,'3 días'],[7,'1 semana'],[30,'1 mes']].map(([n,t])=>`<button class="btn s" data-a="qd" data-n="${n}">${t}</button>`).join('')}</div></div><div class="foot"><button class="btn" data-a="close">Cancelar</button><button class="btn p" data-a="saveLog" ${attrs(k,r)}>Guardar</button></div>`);
+ const d=r[dateF[k][0]]||'';modal(`<h2>Registrar: ${esc(name(k,r))}</h2><div class="form" style="margin-top:16px"><label>Qué hiciste<select id="lt">${['Llamada','WhatsApp','Visita','Email','Instagram'].map(x=>`<option>${x}</option>`).join('')}<option value="nota">Solo una nota</option></select></label><label>Estado<select id="ls">${r.estado?'':'<option value="">-</option>'}${Object.keys(E[k]).map(e=>`<option value="${e}" ${e===r.estado?'selected':''}>${esc(label(k,{...r,estado:e}))}</option>`).join('')}</select></label>${k==='leads'?`<label class="w6">Propiedad visitada (si fue una visita)<select id="lv"><option value="">-</option>${S.viviendas.map(v=>`<option value="${esc(v.id)}" ${v.id===r.viviendaId?'selected':''}>${esc(name('viviendas',v))}</option>`).join('')}</select></label>`:''}<label class="w6">Qué pasó<textarea id="lx"></textarea></label><label class="w3">Próximo paso<input type="date" id="ld" value="${d>iso()?d:''}"></label><label class="w3">Hora<input type="time" id="lh" value="${d>iso()?esc(r[dateF[k][1]]||''):''}"></label><div class="row w6">${[[1,'Mañana'],[3,'3 días'],[7,'1 semana'],[30,'1 mes']].map(([n,t])=>`<button class="btn s" data-a="qd" data-n="${n}">${t}</button>`).join('')}</div></div><div class="foot"><button class="btn" data-a="close">Cancelar</button><button class="btn p" data-a="saveLog" ${attrs(k,r)}>Guardar</button></div>`);
 }
 async function saveLog(k,id){
  const r=get(k,id),tipo=$('lt').value,texto=$('lx').value.trim(),st=$('ls').value,[df,hf]=dateF[k],ld=$('ld').value,lh=$('lh').value;
  if(tipo==='nota'&&!texto){$('lx').focus();toast('Escribe la nota');return}
  const data={},push={notasSeguimiento:{texto:texto||'Contacto realizado',fecha:when(Date.now()),ts:Date.now(),tipo}};
+ if(tipo==='Visita'&&$('lv')?.value)push.notasSeguimiento.viviendaId=$('lv').value;
  // Una simple nota no borra la cita pendiente.
  if(tipo!=='nota'||ld){if(ld!==(r[df]||''))data[df]=ld;if(lh!==(r[hf]||''))data[hf]=lh;if(k==='fichas'){const v=visit(r,ld,lh);if(v)push.historialVisitas=v}}
  if(st&&st!==r.estado){Object.assign(data,{estado:st},closing(k,r.estado,st,r));push.historialEstados={de:r.estado||'',a:st,ts:Date.now()}}
@@ -639,6 +640,50 @@ async function pdfFicha(d,f){
  return p.output('blob');
 }
 
+/* ---------- Informe de la propiedad (interesados, visitas y comentarios) ---------- */
+const visDe=(l,v)=>(l.notasSeguimiento||[]).filter(n=>n.tipo==='Visita'&&(n.viviendaId?n.viviendaId===v.id:l.viviendaId===v.id));
+function infData(v,d1,d2,anon){const a=d1?new Date(d1+'T00:00').getTime():0,b=d2?new Date(d2+'T23:59:59').getTime():Infinity,ok=n=>(n.ts||0)>=a&&(n.ts||0)<=b;
+ const nm=l=>{const w=(name('leads',l)||'Cliente').trim().split(/\s+/);return anon?w[0]+(w[1]?' '+w[1][0].toUpperCase()+'.':''):w.join(' ')};
+ const vis=[],ints=[];
+ S.leads.forEach(l=>{const vs=visDe(l,v);if(isV(l)||(l.viviendaId!==v.id&&!vs.length))return;ints.push({c:nm(l),e:label('leads',l),o:l.origen||'',n:vs.length});vs.filter(ok).forEach(n=>vis.push({ts:n.ts||0,f:n.fecha,c:nm(l),t:n.texto}))});
+ (v.notasSeguimiento||[]).filter(n=>n.tipo==='Visita'&&ok(n)).forEach(n=>vis.push({ts:n.ts||0,f:n.fecha,c:'',t:n.texto}));
+ vis.sort((x,y)=>x.ts-y.ts);return{vis,ints}}
+function informeForm(v){const d=infData(v,'','',false);
+ modal(`<h2>Informe: ${esc(name('viviendas',v))}</h2><p class="small mute">PDF con los interesados, las visitas realizadas y los comentarios que registraste en cada visita.</p><div class="form" style="margin-top:14px"><label class="w3">Desde<input type="date" id="id1" value=""></label><label class="w3">Hasta<input type="date" id="id2" value="${iso()}"></label><label class="chk w6"><input type="checkbox" id="ian" checked> Mostrar solo el nombre y la inicial del apellido (recomendado si se lo envías al propietario)</label></div>
+ <p class="small mute" id="imsg" style="margin-top:10px">En total: ${plural(d.ints.length,'interesado')} y ${plural(d.vis.length,'visita registrada','visitas registradas')}.</p>
+ <p class="small mute">Para que una visita salga en el informe, regístrala en la ficha del cliente: «Registrar» → «Visita», elige la propiedad y escribe su comentario en «Qué pasó».</p>
+ <div class="foot"><button class="btn" data-a="close">Cerrar</button><button class="btn s" id="ishare" data-a="shInf" hidden>Compartir</button><button class="btn p" data-a="mkInf" ${attrs('viviendas',v)}>Descargar PDF</button></div>`)}
+let INF=null;
+async function makeInforme(v){const o={d1:$('id1').value,d2:$('id2').value,anon:$('ian').checked};if(o.d1&&o.d2&&o.d1>o.d2){toast('«Desde» no puede ser posterior a «Hasta»');return}$('imsg').textContent='Preparando…';
+ try{const d=infData(v,o.d1,o.d2,o.anon),b=await pdfInforme(v,d,o),file=new File([b],'informe-'+(norm(name('viviendas',v)).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'propiedad')+'-'+iso()+'.pdf',{type:'application/pdf'});INF=file;
+  const u=URL.createObjectURL(file),a=document.createElement('a');a.href=u;a.download=file.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),10000);
+  if($('imsg')){$('imsg').textContent=`${file.name} descargado.`;$('ishare').hidden=!(navigator.canShare&&navigator.canShare({files:[file]}))}
+ }catch(e){console.error(e);if($('imsg'))$('imsg').textContent='No se pudo crear el informe. Revisa tu conexión.'}}
+async function pdfInforme(v,d,o){
+ const J=await loadPdf(),p=new J({unit:'mm',format:'a4'}),W=210,H=297,M=16,T=30,c=s=>String(s??'').replace(/[‐-―]/g,'-').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/…/g,'...').replace(/•/g,'-').replace(/[^\n\x20-\x7e\xa0-\xff€]/g,'');
+ const NAVY=[23,59,111],ACC=[37,99,201],INK=[20,36,59],MUTE=[85,99,122],LINE=[212,220,231],SOFT=[225,233,244];
+ const LG=await logoPng(),bg=()=>{p.setFillColor(...NAVY);p.rect(0,0,W,20,'F');if(LG)p.addImage(LG,'PNG',M,3.6,46.8,12.8)};bg();let y=T-4;
+ const need=h=>{if(y+h>H-24){p.addPage();bg();y=T-4}};
+ const font=(size,st,col)=>{p.setFont('helvetica',st);p.setFontSize(size);p.setTextColor(...col)};
+ const text=(s,size,st='normal',col=INK,gap=2,x=M)=>{const lh=size*.3528*1.35;font(size,st,col);for(const l of p.splitTextToSize(c(s),W-M-x)){need(lh);font(size,st,col);y+=lh;p.text(l,x,y)}y+=gap};
+ const head=t=>{need(16);y+=5;text(t,14,'bold',NAVY,1);p.setDrawColor(...ACC);p.setLineWidth(.6);p.line(M,y+1.2,M+24,y+1.2);y+=5};
+ const day=f=>String(f||'').split(',')[0];
+ text('INFORME DE LA PROPIEDAD',9.5,'bold',ACC,1);text(name('viviendas',v),20,'bold',NAVY,1);
+ const sub=[v.alias?v.direccion:'',v.municipio].filter(Boolean).join(' · ');if(sub)text(sub,10.5,'normal',MUTE,0);if(v.precio)text('Precio de salida: '+v.precio,10.5,'normal',MUTE,0);
+ text(`Periodo: ${o.d1?fmt(o.d1):'desde el inicio'} - ${fmt(o.d2||iso())}   |   Fecha del informe: ${fmt(iso())}`,10.5,'normal',MUTE,5);
+ const dias=v.captadoEn?Math.max(0,Math.round((new Date((v.vendidaEn||iso())+'T12:00')-new Date(v.captadoEn+'T12:00'))/864e5)):null;
+ const box=[[d.ints.length,d.ints.length===1?'Interesado':'Interesados'],[d.vis.length,d.vis.length===1?'Visita realizada':'Visitas realizadas'],...(dias!==null?[[dias,dias===1?'Día en el mercado':'Días en el mercado']]:[])],bw=(W-2*M-(box.length-1)*5)/box.length;
+ box.forEach(([n,t],i)=>{const x=M+i*(bw+5);p.setFillColor(...SOFT);p.roundedRect(x,y,bw,22,3,3,'F');font(20,'bold',NAVY);p.text(String(n),x+bw/2,y+11,{align:'center'});font(9,'normal',MUTE);p.text(t,x+bw/2,y+17.5,{align:'center'})});y+=26;
+ head('Visitas y comentarios');
+ if(!d.vis.length)text('No hay visitas registradas en este periodo.',10.5,'normal',MUTE);
+ d.vis.forEach((x,i)=>{need(16);text(`${day(x.f)}${x.c?'  ·  '+x.c:''}`,10.5,'bold',NAVY,0.5);text(!x.t||x.t==='Contacto realizado'?'Sin comentarios registrados.':x.t,10,'normal',INK,2.5,M+4);if(i<d.vis.length-1){p.setDrawColor(...LINE);p.setLineWidth(.2);p.line(M,y,W-M,y);y+=2}});
+ head('Interesados');
+ if(!d.ints.length)text('Todavía no hay interesados registrados.',10.5,'normal',MUTE);
+ d.ints.forEach((x,i)=>{need(12);const y0=y;text(x.c,10.5,'bold',INK,0);font(9.5,'bold',ACC);p.text(c(x.e),W-M,y0+5,{align:'right'});text([x.o,x.n?plural(x.n,'visita'):'Sin visita'].filter(Boolean).join('  ·  '),9.5,'normal',MUTE,2);if(i<d.ints.length-1){p.setDrawColor(...LINE);p.setLineWidth(.2);p.line(M,y,W-M,y);y+=2}});
+ const n=p.getNumberOfPages();for(let i=1;i<=n;i++){p.setPage(i);p.setFillColor(...NAVY);p.rect(0,H-18,W,18,'F');font(9,'bold',[255,255,255]);p.text(c([me.nombre,cfg.firma,cfg.telefono].filter(Boolean).join('  |  ')).slice(0,100),M,H-10.5);font(9,'normal',[201,214,234]);p.text(c(`Elaborado con la actividad registrada hasta el ${fmt(iso())}.`),M,H-5.5);p.text(i+'/'+n,W-M,H-10.5,{align:'right'})}
+ return p.output('blob');
+}
+
 /* ---------- Eventos ---------- */
 document.addEventListener('click',async e=>{
  if(e.target.closest('[data-move]')||e.target.closest('a'))return;const b=e.target.closest('[data-a]');if(!b)return;const {a,k,id}=b.dataset,r=k&&id?get(k,id):null;
@@ -650,6 +695,7 @@ document.addEventListener('click',async e=>{
  case'week':ui.week=+b.dataset.n?ui.week+ +b.dataset.n:0;draw();break;
  case'nuevo':modal(`<h2>¿Qué quieres añadir?</h2><div class="stack" style="margin-top:16px">${[['fichas','Puerta o visita de captación'],['leads','Cliente'],['viviendas','Propiedad']].map(([q,t])=>`<button class="btn" data-a="add" data-k="${q}">${t}</button>`).join('')}</div><div class="foot"><button class="btn" data-a="close">Cerrar</button></div>`);break;
  case'add':form(k,null,k==='leads'?{tipoLead:view!=='clientes'?'comprador':ui.cli==='vendedores'?'vendedor':ui.cli==='propietarios'?'propietario':'comprador',...(view==='clientes'&&ui.cli==='propietarios'?{campana:'12',canal:'whatsapp'}:{}),estado:view==='clientes'&&ui.cli==='seguimiento'?'seguimiento':'nuevo'}:{});break;
+ case'informe':informeForm(r);break;case'mkInf':makeInforme(r);break;case'shInf':if(INF)navigator.share({files:[INF],title:INF.name}).catch(()=>{});break;
  case'open':detail(k,r);break;case'edit':form(k,r);break;case'log':logForm(k,r);break;case'wa':waForm(k,r);break;case'waVal':waForm(k,r,'val');break;case'toOwner':toOwner(r);break;case'sent':markSent(r,r.canal==='email'?'Email':'WhatsApp');break;case'sentMail':markSent(r,'Email');break;case'campSave':cfg.campana=$('campTxt').value;saveCfg();toast('Contenido guardado');draw();break;
  case'mailVal':{if(!(cfg.campana||'').trim()){toast('Escribe y guarda primero el contenido de la campaña');$('campTxt')?.focus();break}location.href=`mailto:${encodeURIComponent(r.email)}?subject=${encodeURIComponent(r.idioma==='ca'?'Novetats del mercat immobiliari a la teva zona':'Novedades del mercado inmobiliario en tu zona')}&body=${encodeURIComponent(valText(r,r.idioma==='ca'?'ca':'es'))}`;modal(`<h2>¿Enviaste el email a ${esc(name('leads',r))}?</h2><div class="foot"><button class="btn" data-a="close">Todavía no</button><button class="btn p" data-a="sentMail" ${attrs('leads',r)}>Sí, marcar enviado</button></div>`);break}
  case'mails':{const m=L('leads').filter(x=>toca(x)&&x.email&&x.canal!=='whatsapp').map(x=>x.email);navigator.clipboard.writeText(m.join(', ')).then(()=>toast(`Copiados ${m.length} emails. Pégalos en CCO para que no se vean entre ellos.`),()=>toast('No se pudieron copiar'));break}
