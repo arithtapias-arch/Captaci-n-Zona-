@@ -465,7 +465,7 @@ async function saveForm(next){
 }
 function visit(old,d,h){const a=old?.recordatorio||'',b=old?.recordatorioHora||'';d=d||'';h=h||'';if(a===d&&b===h)return null;const L=(x,y)=>fmt(x)+(y?' '+y:'');const texto=d&&!a?`Visita programada para ${L(d,h)}`:d?`Visita reprogramada: ${L(a,b)} → ${L(d,h)}`:a?`Recordatorio completado o eliminado (${L(a,b)})`:'';return texto?{texto,fecha:when(Date.now()),ts:Date.now()}:null}
 function detail(k,r){
- const s=score(k,r),tl=[...(r.notasSeguimiento||[]).map(n=>({ts:n.ts,f:n.fecha,t:(n.tipo&&n.tipo!=='nota'?n.tipo+(n.viviendaId?' · '+vName(n.viviendaId):'')+': ':'')+n.texto})),...(r.historialVisitas||[]).map(n=>({ts:n.ts,f:n.fecha,t:n.texto})),...(r.historialEstados||[]).map(n=>({ts:n.ts,f:when(n.ts),t:`Estado: ${E[k][n.de]?.[0]||'-'} → ${E[k][n.a]?.[0]||n.a}`}))].sort((a,b)=>(b.ts||0)-(a.ts||0));
+ const s=score(k,r),tl=[...(r.notasSeguimiento||[]).map(n=>({nota:1,ts:n.ts,f:n.fecha,t:(n.tipo&&n.tipo!=='nota'?n.tipo+(n.viviendaId?' · '+vName(n.viviendaId):'')+': ':'')+n.texto})),...(r.historialVisitas||[]).map(n=>({ts:n.ts,f:n.fecha,t:n.texto})),...(r.historialEstados||[]).map(n=>({ts:n.ts,f:when(n.ts),t:`Estado: ${E[k][n.de]?.[0]||'-'} → ${E[k][n.a]?.[0]||n.a}`}))].sort((a,b)=>(b.ts||0)-(a.ts||0));
  const skip=['estado','noContactar','notas','viviendaId'],rows=FORM[k].filter(f=>f[0]!=='#'&&!skip.includes(f[0])&&r[f[0]]).map(f=>{let v=r[f[0]];if(f[2]==='date')v=fmt(v);if(v===true)v='Sí';if(f[2]==='select')v=f[3]().find(o=>o[0]===v)?.[1]||v;const u=f[2]==='url'&&safeUrl(v);return `<div class="line"><span class="mute small">${f[1].replace(' *','')}</span><span style="overflow-wrap:anywhere;text-align:right">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">Ver anuncio</a>`:esc(v)}</span></div>`}).join('');
  const mt=matches().filter(m=>k==='leads'?m.l.id===r.id:k==='viviendas'?m.v.id===r.id:false).slice(0,6),ints=k==='viviendas'?S.leads.filter(l=>l.viviendaId===r.id):[];
  const prom=(k==='fichas'&&r.estado==='captado')||(k==='leads'&&sells(r)&&(r.estado==='cerrado'||r.promovidoA));
@@ -475,7 +475,7 @@ function detail(k,r){
  ${r.notas?`<section class="card" style="margin-top:12px;white-space:pre-wrap">${esc(r.notas)}</section>`:''}<section class="card" style="margin-top:12px">${rows||'Sin más datos'}</section>
  ${ints.length?`<section class="card" style="margin-top:12px"><h3>Interesados</h3>${ints.map(l=>`<button class="line" data-a="open" ${attrs('leads',l)}><span>${esc(name('leads',l))}</span>${tag('leads',l)}</button>`).join('')}</section>`:''}
  ${mt.length?`<section class="card" style="margin-top:12px"><h3>Encajes</h3>${mt.map(matchLine).join('')}</section>`:''}
- <h3 style="margin-top:18px" ${can(k,r)?'':'hidden'}>Historial</h3><div class="tl" ${can(k,r)?'':'hidden'}>${tl.map(n=>`<div><time>${esc(n.f||'')}</time>${esc(n.t)}</div>`).join('')||'<span class="mute">Aún sin movimientos</span>'}</div>
+ <h3 style="margin-top:18px" ${can(k,r)?'':'hidden'}>Historial</h3><div class="tl" ${can(k,r)?'':'hidden'}>${tl.map(n=>`<div><time>${esc(n.f||'')}</time>${esc(n.t)}${n.nota&&n.ts&&can(k,r)?`<span class="row" style="margin-top:4px;gap:6px"><button class="btn s" style="padding:3px 10px;font-size:12px" data-a="nEdit" ${attrs(k,r)} data-ts="${esc(String(n.ts))}">Editar</button><button class="btn s" style="padding:3px 10px;font-size:12px" data-a="nDel" ${attrs(k,r)} data-ts="${esc(String(n.ts))}">Borrar</button></span>`:''}</div>`).join('')||'<span class="mute">Aún sin movimientos</span>'}</div>
  <div class="foot">${can(k,r)?`<button class="btn d" data-a="del" ${attrs(k,r)}>Eliminar</button>`:''}<button class="btn" data-a="close">Cerrar</button></div>`);
 }
 function logForm(k,r){
@@ -650,6 +650,15 @@ async function pdfFicha(d,f){
  return p.output('blob');
 }
 
+/* ---------- Corregir el historial (solo lo registrado a mano) ---------- */
+function noteForm(k,r,ts){const n=(r.notasSeguimiento||[]).find(x=>String(x.ts)===ts);if(!n)return;
+ const tipos=[...new Set(['Llamada','WhatsApp','Visita','Email','Instagram',n.tipo].filter(x=>x&&x!=='nota'))],vv=n.viviendaId||(n.tipo==='Visita'?r.viviendaId:'')||'';
+ modal(`<h2>Corregir entrada del historial</h2><p class="small mute">${esc(n.fecha||'')}</p><div class="form" style="margin-top:14px"><label>Qué hiciste<select id="nt">${tipos.map(x=>`<option ${x===n.tipo?'selected':''}>${esc(x)}</option>`).join('')}<option value="nota" ${!n.tipo||n.tipo==='nota'?'selected':''}>Solo una nota</option></select></label>${k==='leads'?`<label>Propiedad visitada (si fue una visita)<select id="nv"><option value="">-</option>${S.viviendas.map(v=>`<option value="${esc(v.id)}" ${v.id===vv?'selected':''}>${esc(name('viviendas',v))}</option>`).join('')}</select></label>`:''}<label class="w6">Qué pasó<textarea id="nx">${esc(n.texto==='Contacto realizado'?'':n.texto||'')}</textarea></label></div><div class="foot"><button class="btn" data-a="open" ${attrs(k,r)}>Volver</button><button class="btn p" data-a="nSave" ${attrs(k,r)} data-ts="${esc(ts)}">Guardar</button></div>`)}
+async function noteSave(k,r,ts,del){const a=(r.notasSeguimiento||[]).map(x=>({...x})),i=a.findIndex(x=>String(x.ts)===ts);if(i<0)return;
+ if(del){if(!confirm(`¿Borrar esta entrada del historial (${a[i].fecha||''})? No se puede deshacer.`))return;a.splice(i,1)}
+ else{const t=$('nt').value,x=$('nx').value.trim(),v=$('nv')?.value;if(t==='nota'&&!x){$('nx').focus();toast('Escribe la nota');return}a[i]={...a[i],tipo:t,texto:x||'Contacto realizado',editado:Date.now()};if(t==='Visita'&&v)a[i].viviendaId=v;else delete a[i].viviendaId}
+ if(await save(k,r.id,{notasSeguimiento:a})){toast(del?'Entrada borrada':'Entrada corregida');detail(k,get(k,r.id))}}
+
 /* ---------- Informe de la propiedad (interesados, visitas y comentarios) ---------- */
 const visDe=(l,v)=>(l.notasSeguimiento||[]).filter(n=>n.tipo==='Visita'&&(n.viviendaId?n.viviendaId===v.id:l.viviendaId===v.id));
 function infData(v,d1,d2,anon){const a=d1?new Date(d1+'T00:00').getTime():0,b=d2?new Date(d2+'T23:59:59').getTime():Infinity,ok=n=>(n.ts||0)>=a&&(n.ts||0)<=b;
@@ -705,6 +714,7 @@ document.addEventListener('click',async e=>{
  case'week':ui.week=+b.dataset.n?ui.week+ +b.dataset.n:0;draw();break;
  case'nuevo':modal(`<h2>¿Qué quieres añadir?</h2><div class="stack" style="margin-top:16px">${[['fichas','Puerta o visita de captación'],['leads','Cliente'],['viviendas','Propiedad']].map(([q,t])=>`<button class="btn" data-a="add" data-k="${q}">${t}</button>`).join('')}</div><div class="foot"><button class="btn" data-a="close">Cerrar</button></div>`);break;
  case'add':form(k,null,k==='leads'?{tipoLead:view!=='clientes'?'comprador':ui.cli==='vendedores'?'vendedor':ui.cli==='propietarios'?'propietario':'comprador',...(view==='clientes'&&ui.cli==='propietarios'?{campana:'12',canal:'whatsapp'}:{}),estado:view==='clientes'&&ui.cli==='seguimiento'?'seguimiento':'nuevo'}:{});break;
+ case'nEdit':noteForm(k,r,b.dataset.ts);break;case'nSave':noteSave(k,r,b.dataset.ts);break;case'nDel':noteSave(k,r,b.dataset.ts,true);break;
  case'informe':informeForm(r);break;case'mkInf':makeInforme(r);break;case'shInf':if(INF)navigator.share({files:[INF],title:INF.name}).catch(()=>{});break;
  case'open':detail(k,r);break;case'edit':form(k,r);break;case'log':logForm(k,r);break;case'wa':waForm(k,r);break;case'waVal':waForm(k,r,'val');break;case'toOwner':toOwner(r);break;case'sent':markSent(r,r.canal==='email'?'Email':'WhatsApp');break;case'sentMail':markSent(r,'Email');break;case'campSave':cfg.campana=$('campTxt').value;saveCfg();toast('Contenido guardado');draw();break;
  case'mailVal':{if(!(cfg.campana||'').trim()){toast('Escribe y guarda primero el contenido de la campaña');$('campTxt')?.focus();break}location.href=`mailto:${encodeURIComponent(r.email)}?subject=${encodeURIComponent(r.idioma==='ca'?'Novetats del mercat immobiliari a la teva zona':'Novedades del mercado inmobiliario en tu zona')}&body=${encodeURIComponent(valText(r,r.idioma==='ca'?'ca':'es'))}`;modal(`<h2>¿Enviaste el email a ${esc(name('leads',r))}?</h2><div class="foot"><button class="btn" data-a="close">Todavía no</button><button class="btn p" data-a="sentMail" ${attrs('leads',r)}>Sí, marcar enviado</button></div>`);break}
