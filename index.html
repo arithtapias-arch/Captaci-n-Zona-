@@ -84,7 +84,7 @@ let me={uid:'',nombre:'',rol:''},team=[];
 const PUB=['alias','direccion','municipio','zona','tipo','tipoCaptacion','captadoPor','precio','habitaciones','banos','m2','m2Parcela','planta','extras','certificado','urlAnuncio','portada','descripcion','estado','captadoEn','vendidaEn','fecha','fechaISO','createdAt','ownerUid','ownerNombre','compartida'];
 const isAdmin=()=>me.rol==='admin';
 const can=(k,r)=>isAdmin()||r.ownerUid===me.uid;
-const ownerName=r=>team.find(t=>t.id===r.ownerUid)?.nombre||r.ownerNombre||'Sin asignar';
+const ownerName=r=>team.find(t=>t.id===r.ownerUid)?.nombre||r.ownerNombre||(r.ownerUid&&r.ownerUid===me.uid?me.nombre:'')||'Sin asignar';
 // Datos con los que se trabaja: los propios o, si es administrador, los de la persona elegida.
 const scope=()=>isAdmin()?ui.persona:me.uid;
 const L=k=>{const o=scope();return o?S[k].filter(r=>o==='-'?!r.ownerUid:r.ownerUid===o):S[k]};
@@ -158,31 +158,41 @@ async function save(k,id,data,push={}){
    if(!r||Object.keys(pub).length)b.set(db.collection(k).doc(id),{...pub,ownerUid:owner,compartida:true},{merge:true});
    if(!r||Object.keys(priv).length||pub.ownerUid!==undefined)b.set(db.collection('viviendasPriv').doc(id),{...priv,ownerUid:owner},{merge:true});
    await b.commit();
-   await syncWeb(id,{...r,...pub,ownerUid:owner,compartida:true});
+   // Las fotos web se rehacen al crear la propiedad, al cambiar sus fotos o al ponerla en venta.
+   await syncWeb(id,{...r,...pub,ownerUid:owner,compartida:true},!r||'portada' in d||(r.estado!=='en-venta'&&pub.estado==='en-venta'));
   }
   return true;
  }catch(e){console.error(e);syncErr='No se pudo guardar';nav();toast('No se pudo guardar. Revisa tu conexión o tus permisos.');return false}
 }
 async function remove(k,id){if(DEMO){S[k]=S[k].filter(x=>x.id!==id);render();return true}
- try{if(k==='viviendas')await deleteFotos(id);const b=db.batch();b.delete(db.collection(k).doc(id));if(k==='viviendas'&&raw.viviendasPriv.some(x=>x.id===id))b.delete(db.collection('viviendasPriv').doc(id));if(k==='viviendas')b.delete(db.collection('web').doc(id));await b.commit();return true}catch(e){console.error(e);toast('No se pudo eliminar.');return false}}
+ try{if(k==='viviendas')await deleteFotos(id);const b=db.batch();b.delete(db.collection(k).doc(id));if(k==='viviendas'&&raw.viviendasPriv.some(x=>x.id===id))b.delete(db.collection('viviendasPriv').doc(id));if(k==='viviendas'){b.delete(db.collection('web').doc(id));for(let i=0;i<WEBMAX;i++)b.delete(db.collection('webFotos').doc(id+'_'+i))}await b.commit();return true}catch(e){console.error(e);toast('No se pudo eliminar.');return false}}
 /* ---------- Ficha web pública (página de compradores) ----------
    Solo datos de anuncio de las propiedades en venta. Nunca dirección, propietario ni notas. */
 const WEBURL='https://arithtapias-arch.github.io/MetodoCasaMares/comprar.html';
 const WEBF=['alias','municipio','zona','tipo','precio','habitaciones','banos','m2','m2Parcela','portada'];
-async function syncWeb(id,v){
+const WEBMAX=10; // fotos públicas por propiedad (copias reducidas de las del CRM)
+async function syncWebFotos(id){
+ const list=(await loadFotos(id)).slice(0,WEBMAX),col=db.collection('webFotos');let n=0;
+ for(const x of list){try{await col.doc(id+'_'+n).set({propId:id,orden:n,data:jpg(await toImg(x.data),1000,120000)});n++}catch(e){console.error('Foto web',e)}}
+ for(let i=n;i<WEBMAX;i++)await col.doc(id+'_'+i).delete();
+ return n;
+}
+async function syncWeb(id,v,conFotos=false){
  if(DEMO||!db||!v)return true;const ref=db.collection('web').doc(id);
  try{
   if(v.estado==='en-venta'&&v.ownerUid&&v.compartida===true){
-   const o={ownerUid:v.ownerUid,ownerNombre:String(team.find(t=>t.id===v.ownerUid)?.nombre||v.ownerNombre||'').slice(0,80),actualizado:Date.now()};
+   const o={ownerUid:v.ownerUid,actualizado:Date.now()}; // el nombre del responsable no se publica
    for(const f of WEBF){const x=v[f];if(f==='portada'){if(safeImg(x)&&x.length<60000)o.portada=x}else if(typeof x==='string'&&x.trim())o[f]=x.trim().slice(0,200);else if(typeof x==='number'&&isFinite(x))o[f]=String(x)}
+   if(conFotos)o.nfotos=String(await syncWebFotos(id));
+   else{const prev=await ref.get();if(prev.exists&&prev.data().nfotos)o.nfotos=prev.data().nfotos}
    await ref.set(o);
-  }else await ref.delete();
+  }else{const prev=await ref.get();if(prev.exists){await ref.delete();for(let i=0;i<WEBMAX;i++)await db.collection('webFotos').doc(id+'_'+i).delete()}}
   return true;
  }catch(e){console.error('Ficha web',e);return false}
 }
 async function webSyncAll(){
  const l=S.viviendas.filter(v=>v.compartida===true&&(isAdmin()||v.ownerUid===me.uid));if(busy)return;if(!l.length)return toast('No hay propiedades preparadas');
- busy=true;let n=0;for(const v of l)if(await syncWeb(v.id,v))n++;busy=false;toast(`Fichas web revisadas: ${n} de ${l.length}`);
+ busy=true;let n=0;for(const [i,v] of l.entries()){toast(`Actualizando fichas web: ${i+1} de ${l.length}…`);if(await syncWeb(v.id,v,true))n++}busy=false;toast(`Fichas web revisadas: ${n} de ${l.length}`);
 }
 function webLinks(r){
  const t=`Quieres Visitarlo: ${WEBURL}?m=visita&p=${r.id}&o=ig\nNo encaja con mi búsqueda: ${WEBURL}?m=busqueda&p=${r.id}&o=ig`;
