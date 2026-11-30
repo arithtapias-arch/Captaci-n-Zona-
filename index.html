@@ -664,7 +664,7 @@ const visDe=(l,v)=>(l.notasSeguimiento||[]).filter(n=>n.tipo==='Visita'&&(n.vivi
 function infData(v,d1,d2,anon){const a=d1?new Date(d1+'T00:00').getTime():0,b=d2?new Date(d2+'T23:59:59').getTime():Infinity,ok=n=>(n.ts||0)>=a&&(n.ts||0)<=b;
  const nm=l=>{const w=(name('leads',l)||'Cliente').trim().split(/\s+/);return anon?w[0]+(w[1]?' '+w[1][0].toUpperCase()+'.':''):w.join(' ')};
  const vis=[],ints=[];
- S.leads.forEach(l=>{const vs=visDe(l,v);if(isV(l)||(l.viviendaId!==v.id&&!vs.length))return;ints.push({c:nm(l),e:label('leads',l),o:l.origen||'',n:vs.length});vs.filter(ok).forEach(n=>vis.push({ts:n.ts||0,f:n.fecha,c:nm(l),t:n.texto}))});
+ S.leads.forEach(l=>{const vs=visDe(l,v);if(isV(l)||(l.viviendaId!==v.id&&!vs.length))return;ints.push({c:nm(l),e:vs.length?'Visita realizada':'Contactado',o:l.origen||'',n:vs.length});vs.filter(ok).forEach(n=>vis.push({ts:n.ts||0,f:n.fecha,c:nm(l),t:n.texto}))});
  (v.notasSeguimiento||[]).filter(n=>n.tipo==='Visita'&&ok(n)).forEach(n=>vis.push({ts:n.ts||0,f:n.fecha,c:'',t:n.texto}));
  vis.sort((x,y)=>x.ts-y.ts);return{vis,ints}}
 function informeForm(v){const d=infData(v,'','',false);
