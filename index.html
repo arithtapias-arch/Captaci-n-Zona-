@@ -282,6 +282,8 @@ function actions(){
  const t=iso(),out=[];const add=(k,r,w,title,why,late)=>out.push({k,r,w:w+score(k,r).v/4,title,why,late});
  for(const k of Object.keys(S))for(const r of L(k)){
   const d=r[dateF[k][0]],h=r[dateF[k][1]],dd=days(lastTouch(r)),touched=lastTouch(r)&&d?iso(new Date(lastTouch(r)))>d:false;
+  // Con una próxima acción ya agendada para otro día, no se sugiere nada hasta esa fecha.
+  if(d&&d>t)continue;
   if(k==='fichas'&&r.estado==='captado'&&!r.promovidoA&&!r.noContactar){add(k,r,75,'Pasar a Propiedades','Está captada y aún no tiene ficha de propiedad.');continue}
   if(k==='leads'&&toca(r)){add(k,r,38,'Enviar información de valor',`Toca su envío ${r.campana==='6'?'semestral':'anual'} (${CAN[r.canal]||'WhatsApp'}).`);continue}
   if(!isOpen(k,r))continue;
