@@ -152,6 +152,8 @@ function tel(p){let n=String(p||'').replace(/[^\d+]/g,'').replace(/^00/,'+');if(
 const samePhone=(a,b)=>!!tel(a)&&tel(a)===tel(b);
 const interactions=r=>(r.notasSeguimiento||[]).filter(n=>n.tipo!=='nota');
 const lastTouch=r=>Math.max(r.createdAt||0,...interactions(r).map(n=>n.ts||0),...(r.historialEstados||[]).map(n=>n.ts||0));
+// Tiene su propiedad creada y sigue existiendo (si se borró, la ficha vuelve a poder pasarse).
+const hasProp=r=>!!(r&&r.promovidoA&&S.viviendas.some(v=>v.id===r.promovidoA));
 const isOpen=(k,r)=>!r.noContactar&&(k==='fichas'?!['no-interesado','captado'].includes(r.estado):k==='leads'?!isP(r)&&!['cerrado','descartado'].includes(r.estado):['en-venta','reservada','alquiler'].includes(r.estado));
 
 /* ---------- Ajustes de este dispositivo ---------- */
@@ -247,10 +249,11 @@ async function setEstado(k,id,to){
  if(ok)autoProp(k,id,from);
 }
 // Al pasar una puerta a «Captado» se crea su propiedad (cuenta en Propiedades y en las metas) y se abre para completarla.
-function autoProp(k,id,from){const x=get(k,id);if(k==='fichas'&&x&&x.estado==='captado'&&from!=='captado'&&!x.promovidoA&&!x.noContactar)promote(k,x).then(ok=>{if(ok)toast('Pasada a Propiedades: completa sus datos')})}
+function autoProp(k,id,from){const x=get(k,id);if(k==='fichas'&&x&&x.estado==='captado'&&from!=='captado'&&!hasProp(x)&&!x.noContactar)promote(k,x).then(ok=>{if(ok)toast('Pasada a Propiedades: completa sus datos')})}
 function closing(k,from,to,r={}){
  const f={fichas:['captado','captadoEn'],leads:['cerrado','cerradoEn'],viviendas:['vendida','vendidaEn']}[k];
- if(to===f[0]&&from!==to)return{[f[1]]:r[f[1]]||iso()};
+ // Una puerta que se vuelve a captar cuenta con la fecha de hoy, no con la de la primera vez.
+ if(to===f[0]&&from!==to)return{[f[1]]:k==='fichas'?iso():r[f[1]]||iso()};
  if(from===f[0]&&to!==from)return{[f[1]]:''};return{};
 }
 
@@ -296,7 +299,7 @@ function actions(){
   const d=r[dateF[k][0]],h=r[dateF[k][1]],dd=days(lastTouch(r)),touched=lastTouch(r)&&d?iso(new Date(lastTouch(r)))>d:false;
   // Con una próxima acción ya agendada para otro día, no se sugiere nada hasta esa fecha.
   if(d&&d>t)continue;
-  if(k==='fichas'&&r.estado==='captado'&&!r.promovidoA&&!r.noContactar){add(k,r,75,'Pasar a Propiedades','Está captada y aún no tiene ficha de propiedad.');continue}
+  if(k==='fichas'&&r.estado==='captado'&&!hasProp(r)&&!r.noContactar){add(k,r,75,'Pasar a Propiedades','Está captada y aún no tiene ficha de propiedad.');continue}
   if(k==='leads'&&toca(r)){add(k,r,38,'Enviar información de valor',`Toca su envío ${r.campana==='6'?'semestral':'anual'} (${CAN[r.canal]||'WhatsApp'}).`);continue}
   if(!isOpen(k,r))continue;
   if(d===t){add(k,r,120,h?`Cita de hoy a las ${h}`:'Programado para hoy','Lo agendaste para hoy.');continue}
@@ -337,8 +340,8 @@ const metaWho=()=>!isAdmin()?'':!isGer()?'Tus métricas':!ui.persona?`Todo el eq
 function results(m=iso().slice(0,7),who=''){
  const c=new Set(),v=new Set(),inM=d=>d&&d.slice(0,7)===m;
  const X=k=>who?S[k].filter(r=>r.ownerUid===who):mL(k);X('viviendas').forEach(x=>{if(x.captadoPor)return;if(inM(x.captadoEn||x.fechaISO))c.add(x.id);if(x.estado==='vendida'&&inM(x.vendidaEn))v.add(x.id)});
- X('fichas').forEach(x=>{if(x.estado==='captado'&&inM(x.captadoEn)&&!x.promovidoA)c.add(x.id)});
- X('leads').forEach(x=>{if(x.estado!=='cerrado'||!inM(x.cerradoEn))return;if(isV(x)){if(!x.promovidoA)c.add(x.id)}else v.add(x.viviendaId||x.id)});
+ X('fichas').forEach(x=>{if(x.estado==='captado'&&inM(x.captadoEn)&&!hasProp(x))c.add(x.id)});
+ X('leads').forEach(x=>{if(x.estado!=='cerrado'||!inM(x.cerradoEn))return;if(isV(x)){if(!hasProp(x))c.add(x.id)}else v.add(x.viviendaId||x.id)});
  return{c:c.size,v:v.size};
 }
 function monthInfo(){const d=new Date(),tot=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();return{d:d.getDate(),tot,left:tot-d.getDate()}}
@@ -622,9 +625,9 @@ function detail(k,r){
  const s=score(k,r),tl=[...(r.notasSeguimiento||[]).map(n=>({nota:1,ts:n.ts,f:n.fecha,t:(n.tipo&&n.tipo!=='nota'?n.tipo+(n.viviendaId?' · '+vName(n.viviendaId):'')+': ':'')+n.texto})),...(r.historialVisitas||[]).map(n=>({ts:n.ts,f:n.fecha,t:n.texto})),...(r.historialEstados||[]).map(n=>({ts:n.ts,f:when(n.ts),t:`Estado: ${E[k][n.de]?.[0]||'-'} → ${E[k][n.a]?.[0]||n.a}`}))].sort((a,b)=>(b.ts||0)-(a.ts||0));
  const skip=['estado','noContactar','notas','viviendaId'],rows=FORM[k].filter(f=>f[0]!=='#'&&!skip.includes(f[0])&&r[f[0]]).map(f=>{let v=r[f[0]];if(f[2]==='date')v=fmt(v);if(k==='viviendas'&&f[0]==='precio')v=fmtPrecio(v);if(v===true)v='Sí';if(f[2]==='select')v=f[3]().find(o=>o[0]===v)?.[1]||v;const u=f[2]==='url'&&safeUrl(v);return `<div class="line"><span class="mute small">${f[1].replace(' *','')}</span><span style="overflow-wrap:anywhere;text-align:right">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">Ver anuncio</a>`:esc(v)}</span></div>`}).join('');
  const mt=matches().filter(m=>k==='leads'?m.l.id===r.id:k==='viviendas'?m.v.id===r.id:false).slice(0,6),ints=k==='viviendas'?S.leads.filter(l=>l.viviendaId===r.id):[];
- const prom=(k==='fichas'&&r.estado==='captado')||(k==='leads'&&sells(r)&&(r.estado==='cerrado'||r.promovidoA));
+ const prom=(k==='fichas'&&r.estado==='captado')||(k==='leads'&&sells(r)&&(r.estado==='cerrado'||hasProp(r)));
  modal(`<div class="between"><div><h1>${esc(name(k,r))}</h1><p class="mute">${esc(sub(k,r))}</p>${tag(k,r)} <span class="tag">Responsable: ${esc(ownerName(r))}</span></div>${ring(k,r)}</div>
- <div class="row" style="margin:16px 0">${contactBtns(k,r)}${can(k,r)?`<button class="btn p s" data-a="log" ${attrs(k,r)}>Registrar</button><button class="btn s" data-a="edit" ${attrs(k,r)}>Editar</button>`:'<span class="mute small">Propiedad de un compañero: solo lectura.</span>'}${k==='viviendas'?`${can(k,r)?`<button class="btn s" data-a="fotos" ${attrs(k,r)}>Fotos</button>`:''}<button class="btn s" data-a="ficha" ${attrs(k,r)}>Ficha para clientes</button>${can(k,r)?`<button class="btn s" data-a="informe" ${attrs(k,r)}>Informe PDF</button>`:''}${r.estado==='en-venta'?`<button class="btn s" data-a="weblinks" ${attrs(k,r)}>Enlaces web</button>`:''}`:''}${r[dateF[k][0]]?calBtns(k,r):''}${k==='leads'&&can(k,r)&&!isP(r)&&!isV(r)?`<button class="btn s" data-a="toOwner" ${attrs(k,r)}>Pasar a propietario</button>`:''}${prom?`<button class="btn s" data-a="promote" ${attrs(k,r)}>${r.promovidoA?'Ver propiedad':'Pasar a Propiedades'}</button>`:''}</div>
+ <div class="row" style="margin:16px 0">${contactBtns(k,r)}${can(k,r)?`<button class="btn p s" data-a="log" ${attrs(k,r)}>Registrar</button><button class="btn s" data-a="edit" ${attrs(k,r)}>Editar</button>`:'<span class="mute small">Propiedad de un compañero: solo lectura.</span>'}${k==='viviendas'?`${can(k,r)?`<button class="btn s" data-a="fotos" ${attrs(k,r)}>Fotos</button>`:''}<button class="btn s" data-a="ficha" ${attrs(k,r)}>Ficha para clientes</button>${can(k,r)?`<button class="btn s" data-a="informe" ${attrs(k,r)}>Informe PDF</button>`:''}${r.estado==='en-venta'?`<button class="btn s" data-a="weblinks" ${attrs(k,r)}>Enlaces web</button>`:''}`:''}${r[dateF[k][0]]?calBtns(k,r):''}${k==='leads'&&can(k,r)&&!isP(r)&&!isV(r)?`<button class="btn s" data-a="toOwner" ${attrs(k,r)}>Pasar a propietario</button>`:''}${prom?`<button class="btn s" data-a="promote" ${attrs(k,r)}>${hasProp(r)?'Ver propiedad':'Pasar a Propiedades'}</button>`:''}</div>
  <section class="card" ${can(k,r)?'':'hidden'}><h3>Por qué esta prioridad (${s.v}/100)</h3>${s.why.map(([n,t])=>`<div class="line"><span>${esc(t)}</span><b>${n>0?'+':''}${n}</b></div>`).join('')}<p class="small mute">Parte de 20 puntos. Ordena tu trabajo; no es una probabilidad de cierre.</p></section>
  ${r.notas?`<section class="card" style="margin-top:12px;white-space:pre-wrap">${esc(r.notas)}</section>`:''}<section class="card" style="margin-top:12px">${rows||'Sin más datos'}</section>
  ${ints.length?`<section class="card" style="margin-top:12px"><h3>Interesados</h3>${ints.map(l=>`<button class="line" data-a="open" ${attrs('leads',l)}><span>${esc(name('leads',l))}</span>${tag('leads',l)}</button>`).join('')}</section>`:''}
@@ -680,7 +683,8 @@ function offerCal(k,old,r){const [df,hf]=dateF[k];if(r[df]&&r[df]>=iso()&&isOpen
 function ics(k,r){if(!r[dateF[k][0]])return;const c=calData(k,r),e=s=>String(s||'').replace(/\\/g,'\\\\').replace(/([;,])/g,'\\$1').replace(/\r?\n/g,'\\n'),t=c.h?'':';VALUE=DATE';
  download('cita.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//CRM Arith//ES','BEGIN:VEVENT','UID:'+k+'-'+r.id+'@captacionzona','DTSTAMP:'+new Date().toISOString().replace(/[-:]|\.\d+/g,''),'DTSTART'+t+':'+c.a,'DTEND'+t+':'+c.b,'SUMMARY:'+e(c.title),'LOCATION:'+e(c.loc),'DESCRIPTION:'+e([phone(k,r),r.notas].filter(Boolean).join('\n')),...(c.h?['BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+e(c.title),'TRIGGER:-PT1H','END:VALARM']:[]),'END:VEVENT','END:VCALENDAR'].join('\r\n'),'text/calendar;charset=utf-8')}
 async function promote(k,r){
- if(r.promovidoA){const v=get('viviendas',r.promovidoA);if(v)return detail('viviendas',v);toast('La propiedad ya no existe');return}
+ // Si la propiedad se borró, se vuelve a crear.
+ if(hasProp(r))return detail('viviendas',get('viviendas',r.promovidoA));
  if(busy)return;busy=true;const id=uid('viviendas'),data={alias:'',direccion:k==='fichas'?addr(r):r.inmuebleVenta||'Por completar',municipio:r.municipio||r.poblacionVenta||'',zona:r.zona||'',ownerUid:r.ownerUid||me.uid,ownerNombre:r.ownerUid?ownerName(r):me.nombre,propietarioNombre:name('leads',r)||'',propietarioTelefono:r.telefono||'',notas:r.notas||'',estado:'en-venta',captadoEn:r.captadoEn||r.cerradoEn||iso(),fecha:new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'2-digit',year:'numeric'}),fechaISO:iso(),createdAt:Date.now()};
  const ok=await save('viviendas',id,data)&&await save(k,r.id,{promovidoA:id});busy=false;if(ok)form('viviendas',{id,...data});return ok;
 }
