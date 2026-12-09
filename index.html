@@ -241,9 +241,13 @@ function start(){
  }
  evListen();
  unsubs.push(db.collection('config').doc('zonas').onSnapshot(d=>{const x=d.exists?d.data().lista:null;ZON=Array.isArray(x)?x:null;render()},e=>console.warn('Zonas del equipo',e)));
- if(isAdmin())unsubs.push(db.collection('usuarios').onSnapshot(s=>{team=s.docs.map(d=>({...d.data(),id:d.id}));render()},e=>console.error(e)));
+ unsubs.push(db.collection('config').doc('equipo').onSnapshot(d=>{const x=d.exists?d.data().lista:null;DIR=Array.isArray(x)?x.filter(t=>t&&t.id):[];render()},e=>console.warn('Lista del equipo',e)));
+ if(isAdmin())unsubs.push(db.collection('usuarios').onSnapshot(s=>{team=s.docs.map(d=>({...d.data(),id:d.id}));syncDir();render()},e=>console.error(e)));
 }
-function stop(){unsubs.forEach(f=>f());unsubs=[];EV=[];evSrc={};S={fichas:[],leads:[],viviendas:[]};raw={viviendas:[],viviendasPriv:[]};team=[];loaded={};pending={}}
+// Los administradores mantienen al día la lista del equipo (solo id y nombre) para que los asesores puedan invitar a compañeros.
+let dirT=0;function syncDir(){clearTimeout(dirT);dirT=setTimeout(()=>{if(DEMO||!db||!isAdmin())return;const l=team.filter(t=>ACT.includes(t.rol)).map(t=>({id:t.id,nombre:String(t.nombre||'').slice(0,80)})).sort((a,b)=>a.id.localeCompare(b.id));
+ if(JSON.stringify(l)!==JSON.stringify([...DIR].sort((a,b)=>a.id.localeCompare(b.id))))db.collection('config').doc('equipo').set({lista:l,actualizado:Date.now()}).catch(e=>console.warn('Lista del equipo',e))},1500)}
+function stop(){unsubs.forEach(f=>f());unsubs=[];EV=[];evSrc={};DIR=[];S={fichas:[],leads:[],viviendas:[]};raw={viviendas:[],viviendasPriv:[]};team=[];loaded={};pending={}}
 async function setEstado(k,id,to){
  const r=get(k,id);if(!r||r.estado===to)return;const from=r.estado||'';
  const ok=await save(k,id,{estado:to,...closing(k,r.estado,to,r)},{historialEstados:{de:r.estado||'',a:to,ts:Date.now()}});
@@ -498,8 +502,12 @@ async function saveSem(sem){me.semana=sem;cfg.dias={};saveCfg();const tm=team.fi
 let EV=[],evSrc={};
 const evMine=e=>(e.para||[]).includes(me.uid)||(e.para||[]).includes('todos');
 const evL=()=>!isAdmin()?EV:ui.persona==='-'?[]:ui.persona?EV.filter(e=>(e.para||[]).includes(ui.persona)||(e.para||[]).includes('todos')):EV;
-const evCan=e=>isAdmin()||(e.creadoPor===me.uid&&(e.para||[]).length===1&&e.para[0]===me.uid);
-const evPara=e=>(e.para||[]).includes('todos')?'Todo el equipo':(e.para||[]).map(u=>u===me.uid?'Tú':first(team.find(t=>t.id===u)?.nombre||'')).filter(Boolean).join(', ');
+const evCan=e=>isAdmin()||e.creadoPor===me.uid;
+// Lista del equipo (id y nombre). Los administradores la tienen completa; los asesores la leen de config/equipo.
+let DIR=[];
+const dirPeople=()=>isAdmin()?people():DIR.length?DIR:[{id:me.uid,nombre:me.nombre}];
+const pName=u=>u===me.uid?'Tú':first(team.find(t=>t.id===u)?.nombre||DIR.find(t=>t.id===u)?.nombre||'');
+const evPara=e=>(e.para||[]).includes('todos')?'Todo el equipo':(e.para||[]).map(pName).filter(Boolean).join(', ');
 const evColor=e=>!isAdmin()?'':(e.para||[]).includes('todos')?'#4D5B70':pCol((e.para||[])[0]);
 function evListen(){
  const put=(src,s)=>{evSrc[src]=s.docs.map(d=>({...d.data(),id:d.id}));const m=new Map();Object.values(evSrc).flat().forEach(e=>m.set(e.id,e));EV=[...m.values()];render()};
@@ -508,16 +516,20 @@ function evListen(){
  else{unsubs.push(db.collection('eventos').where('para','array-contains',me.uid).onSnapshot(s=>put('yo',s),err));unsubs.push(db.collection('eventos').where('para','array-contains','todos').onSnapshot(s=>put('todos',s),err))}
 }
 function evForm(e,fecha){
- const x=e||{fecha:fecha||iso(),para:[me.uid]},p=(x.para||[]).includes('todos')?'todos':(x.para||[])[0]||me.uid;
+ const x=e||{fecha:fecha||iso(),para:[me.uid]},pa=x.para||[],all=pa.includes('todos');
+ // Para quién: una o varias personas marcadas por separado. Un asesor siempre se incluye a sí mismo.
+ const opt=[[me.uid,'Yo'],...dirPeople().filter(t=>t.id!==me.uid).map(t=>[t.id,t.nombre])];
  modal(`<h2>${e?'Editar evento':'Nuevo evento'}</h2><div class="form" id="evf" style="margin-top:16px"><label class="w6">Título *<input id="et" maxlength="120" value="${esc(x.titulo||'')}"></label><label class="w3">Día *<input type="date" id="ed" value="${esc(x.fecha||'')}"></label><label class="w3">Hora<input type="time" id="eh" value="${esc(x.hora||'')}"></label>
- ${isAdmin()?`<label class="w6">Para<select id="ep">${[[me.uid,'Solo yo'],['todos','Todo el equipo'],...people().filter(t=>t.id!==me.uid).map(t=>[t.id,t.nombre])].map(([a,b])=>`<option value="${esc(a)}" ${a===p?'selected':''}>${esc(b)}</option>`).join('')}</select></label>`:''}
+ <fieldset class="w6" style="border:0;padding:0;margin:0"><legend class="small" style="font-weight:600;margin-bottom:6px">Para</legend><div class="row" style="gap:6px 16px">${isAdmin()?`<label class="chk"><input type="checkbox" id="epAll" ${all?'checked':''}> Todo el equipo</label>`:''}${opt.map(([a,b])=>{const self=a===me.uid&&!isAdmin();return `<label class="chk"><input type="checkbox" data-ep="${esc(a)}" ${all||pa.includes(a)||self?'checked':''} ${self?'disabled':''}> ${esc(b)}</label>`}).join('')}</div>${isAdmin()?'':'<p class="small mute" style="margin:4px 0 0">Siempre te incluye a ti. Marca a los compañeros que también van.</p>'}</fieldset>
  <label class="w6">Notas<textarea id="en" maxlength="2000">${esc(x.notas||'')}</textarea></label></div>
  <div class="foot">${e&&evCan(e)?`<button class="btn d" data-a="evDel" data-e="${esc(e.id)}">Eliminar</button>`:''}<button class="btn" data-a="close">Cancelar</button><button class="btn p" data-a="evSave" data-e="${esc(e?.id||'')}">Guardar</button></div>`);
 }
 async function evSave(id){
  const old=id?EV.find(x=>x.id===id):null;if(old&&!evCan(old))return;
  const t=$('et').value.trim(),f=$('ed').value;if(!t){$('et').focus();return toast('Escribe un título')}if(!f){$('ed').focus();return toast('Elige el día')}
- const pv=isAdmin()?$('ep').value:me.uid,d={titulo:t.slice(0,120),fecha:f,hora:$('eh').value,notas:$('en').value.trim().slice(0,2000),para:[pv||me.uid],creadoPor:old?.creadoPor||me.uid,creadoNombre:old?.creadoNombre||me.nombre,createdAt:old?.createdAt||Date.now(),hecho:!!old?.hecho&&old.fecha===f};
+ let para=$('epAll')?.checked?['todos']:[...document.querySelectorAll('[data-ep]')].filter(c=>c.checked).map(c=>c.dataset.ep);
+ if(!isAdmin()&&!para.includes(me.uid))para.unshift(me.uid);if(!para.length)return toast('Marca al menos una persona');para=para.slice(0,20);
+ const pv=para.length===1?para[0]:'varios',d={titulo:t.slice(0,120),fecha:f,hora:$('eh').value,notas:$('en').value.trim().slice(0,2000),para,creadoPor:old?.creadoPor||me.uid,creadoNombre:old?.creadoNombre||me.nombre,createdAt:old?.createdAt||Date.now(),hecho:!!old?.hecho&&old.fecha===f};
  const nid=id||'ev'+Date.now()+Math.random().toString(36).slice(2,6);
  try{if(DEMO){if(old)Object.assign(old,d);else EV.push({...d,id:nid});render()}else await db.collection('eventos').doc(nid).set(d);close();toast(pv==='todos'?'Evento asignado a todo el equipo':pv!==me.uid?'Evento asignado':'Evento guardado')}
  catch(e){console.error(e);toast('No se pudo guardar el evento. Revisa que estén publicadas las reglas nuevas.')}
@@ -1003,6 +1015,7 @@ if(DEMO){
  S.leads=[{id:'l1',nombre:'Cliente Demo 1',telefono:'600000001',estado:'nuevo',origen:'Instagram',createdAt:ago(1)},{id:'l2',nombre:'Cliente Demo 2',telefono:'600000002',estado:'oferta',presupuesto:'220.000 - 250.000 €',financiacion:'Aprobado',momento:'Ya busca activamente',zonasInteres:'La Sagrera',createdAt:ago(12)},{id:'l3',tipoLead:'vendedor',nombre:'Vendedor Demo',telefono:'600000003',estado:'contactado',inmuebleVenta:'Casa con jardín',poblacionVenta:'Abrera',motivo:'Herencia',plazo:'1-3 meses',createdAt:ago(8)},{id:'l4',nombre:'<b>Prueba</b>',estado:'visita',cita:dt(0),citaHora:'17:00',createdAt:ago(3)},{id:'l5',nombre:'Cliente Demo 5',estado:'seguimiento',createdAt:ago(40)}];
  S.fichas=[{id:'e1',nombre:'Vecino Demo',calle:'Calle Ficticia',numero:'12',municipio:'Martorell',estado:'interesado',telefono:'600000004',motivo:'Vender para comprar',createdAt:ago(4),fechaISO:dt(-4)},{id:'e2',calle:'Calle Ficticia',numero:'14',municipio:'Martorell',estado:'no-en-casa',createdAt:ago(6)},{id:'e3',calle:'Calle Inventada',numero:'3',municipio:'Barcelona - La Sagrera',estado:'volver',recordatorio:dt(-2),createdAt:ago(10)},{id:'e4',calle:'Calle Inventada',numero:'5',municipio:'Barcelona - La Sagrera',estado:'captado',captadoEn:dt(0),createdAt:ago(1)}];
  const dm=new URLSearchParams(location.search).get('demo'),rolDemo=dm==='agente'?'agente':dm==='gerente'?'gerente':'admin';
+ DIR=[{id:'u1',nombre:'Admin Demo'},{id:'u2',nombre:'Asesor Demo'},{id:'u4',nombre:'Asesora Demo 2'}];
  EV=[{id:'ev1',titulo:'Reunión de equipo',fecha:dt(1),hora:'10:00',notas:'Repaso de la semana.',para:['todos'],creadoPor:'u1',creadoNombre:'Admin Demo'},{id:'ev2',titulo:'Revisar fotos del piso demo A',fecha:dt(0),hora:'',para:['u2'],creadoPor:'u1',creadoNombre:'Admin Demo'}];
  for(const k in S)S[k].forEach((r,i)=>{r.ownerUid=i%2?'u2':'u1';r.ownerNombre=i%2?'Asesor Demo':'Admin Demo';if(k==='viviendas')r.compartida=true});
  if(rolDemo==='agente'){me={uid:'u2',nombre:'Asesor Demo',rol:'agente',zonas:['Barcelona|La Sagrera']};for(const k in S)S[k]=k==='viviendas'?S[k].map(v=>v.ownerUid==='u2'?v:{...split(v)[0],id:v.id}):S[k].filter(r=>r.ownerUid==='u2')}
