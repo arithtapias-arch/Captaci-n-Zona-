@@ -103,7 +103,7 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
 const firebaseConfig={apiKey:"AIzaSyCqLslzaYONrp0aCzcVInlDniixgZPXlJM",authDomain:"captacionzona.firebaseapp.com",projectId:"captacionzona",storageBucket:"captacionzona.firebasestorage.app",messagingSenderId:"437136598052",appId:"1:437136598052:web:6a674afb52e6c4792fa4b1"};
 const DEMO=new URLSearchParams(location.search).has('demo');
 let me={uid:'',nombre:'',rol:''},team=[];
-const PUB=['alias','palabra','direccion','municipio','urbanizacion','zona','tipo','tipoCaptacion','captadoPor','precio','habitaciones','banos','m2','m2Parcela','planta','extras','certificado','urlAnuncio','portada','descripcion','estado','captadoEn','vendidaEn','fecha','fechaISO','createdAt','ownerUid','ownerNombre','compartida'];
+const PUB=['alias','palabra','direccion','municipio','urbanizacion','zona','tipo','tipoCaptacion','captadoPor','precio','precioActual','habitaciones','banos','m2','m2Parcela','planta','extras','certificado','urlAnuncio','portada','descripcion','estado','captadoEn','vendidaEn','fecha','fechaISO','createdAt','ownerUid','ownerNombre','compartida'];
 // El gerente tiene los mismos permisos que un administrador y, además, ve las métricas de todo el equipo.
 const ACT=['admin','gerente','agente'];
 const isAdmin=()=>me.rol==='admin'||me.rol==='gerente',isGer=()=>me.rol==='gerente';
@@ -127,6 +127,8 @@ const uid=k=>({fichas:'e',leads:'l',viviendas:'v'})[k]+Date.now()+Math.random().
 const plural=(n,a,b=a+'s')=>`${n} ${n===1?a:b}`;
 const euro=n=>n.toLocaleString('es-ES',{useGrouping:true})+' €';
 // Precio de una propiedad: solo cifras → «240.000 €». Si lleva otro texto (un rango, por ejemplo), se deja igual.
+// Precio vigente: la última actualización o, si no hay, el de salida.
+const precioV=v=>fmtPrecio(v?.precioActual||v?.precio||'');
 const fmtPrecio=s=>{const t=String(s??'').trim();if(!/^[\d.\s]+(€|eur|euros)?$/i.test(t))return t;const n=t.replace(/\D/g,'').replace(/^0+/,'');return n?n.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+' €':''};
 
 let S={fichas:[],leads:[],viviendas:[]},loaded={},pending={},syncErr='',unsubs=[],db=null,auth=null;
@@ -211,7 +213,7 @@ async function syncWeb(id,v,conFotos=false){
  try{
   if(v.estado==='en-venta'&&v.ownerUid&&v.compartida===true){
    const o={ownerUid:v.ownerUid,actualizado:Date.now()}; // el nombre del responsable no se publica
-   for(const f of WEBF){const x=v[f];if(f==='portada'){if(safeImg(x)&&x.length<60000)o.portada=x}else if(f==='palabra'){const p=palabraIG(x);if(p){o.palabra=p;const otra=S.viviendas.find(y=>y.id!==id&&y.estado==='en-venta'&&palabraIG(y.palabra)===p);if(otra)toast(`Ojo: "${p}" ya es la palabra de ${name('viviendas',otra)}`)}}else if(typeof x==='string'&&x.trim())o[f]=x.trim().slice(0,200);else if(typeof x==='number'&&isFinite(x))o[f]=String(x)}
+   for(const f of WEBF){const x=f==='precio'?precioV(v):v[f];if(f==='portada'){if(safeImg(x)&&x.length<60000)o.portada=x}else if(f==='palabra'){const p=palabraIG(x);if(p){o.palabra=p;const otra=S.viviendas.find(y=>y.id!==id&&y.estado==='en-venta'&&palabraIG(y.palabra)===p);if(otra)toast(`Ojo: "${p}" ya es la palabra de ${name('viviendas',otra)}`)}}else if(typeof x==='string'&&x.trim())o[f]=x.trim().slice(0,200);else if(typeof x==='number'&&isFinite(x))o[f]=String(x)}
    if(conFotos)o.nfotos=String(await syncWebFotos(id));
    else{const prev=await ref.get();if(prev.exists&&prev.data().nfotos)o.nfotos=prev.data().nfotos}
    await ref.set(o);
@@ -325,7 +327,7 @@ function actions(){
  return out.sort((a,b)=>b.w-a.w);
 }
 function matches(){
- const out=[];for(const v of S.viviendas.filter(v=>v.estado==='en-venta')){const pr=money(v.precio);if(!pr)continue;
+ const out=[];for(const v of S.viviendas.filter(v=>v.estado==='en-venta')){const pr=money(precioV(v));if(!pr)continue;
   for(const l of L('leads')){if(isV(l)||!isOpen('leads',l)||l.viviendaId===v.id||(l.encajesNo||[]).includes(v.id))continue;const b=money(l.presupuesto);if(!b||pr.max>b.max*1.05)continue;
    const why=[pr.max<=b.max?'Dentro del presupuesto':'Hasta un 5 % por encima'];let s=40;
    if(l.zonasInteres){const z=norm(l.zonasInteres).split(/[,;/]+/).map(x=>x.trim()).filter(Boolean),loc=norm([v.municipio,v.direccion,v.alias].join(' '));if(!z.some(x=>loc.includes(x)))continue;why.push('Zona que busca');s+=30}
@@ -383,7 +385,7 @@ document.addEventListener('mouseup',()=>{if(pan){pan.b.classList.remove('pan');p
 const empty=(t,s='')=>`<div class="card empty"><h3>${t}</h3><p>${s}</p></div>`;
 const attrs=(k,r)=>`data-k="${k}" data-id="${esc(r.id)}"`;
 function contactBtns(k,r){const p=tel(phone(k,r)),m=String((k==='viviendas'?r.propietarioEmail:k==='leads'?r.email:'')||'').trim(),okM=/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(m);return r.noContactar?'':(p?`<button class="btn wa s" data-a="wa" ${attrs(k,r)}>WhatsApp</button><a class="btn s" href="tel:+${p}">Llamar</a>`:'')+(okM&&k==='viviendas'?`<a class="btn s" href="mailto:${esc(encodeURIComponent(m).replace(/%40/g,'@'))}">Email</a>`:'')}
-function sub(k,r){return k==='fichas'?[r.noticia&&'Noticia',addr(r),r.municipio].filter(Boolean).join(' · '):k==='leads'?[isP(r)?'Propietario':isV(r)?'Vendedor':r.tipoLead==='ambos'?'Vende y compra':'Comprador',r.origen,vName(r.viviendaId)].filter(Boolean).join(' · '):[r.municipio,fmtPrecio(r.precio)].filter(Boolean).join(' · ')}
+function sub(k,r){return k==='fichas'?[r.noticia&&'Noticia',addr(r),r.municipio].filter(Boolean).join(' · '):k==='leads'?[isP(r)?'Propietario':isV(r)?'Vendedor':r.tipoLead==='ambos'?'Vende y compra':'Comprador',r.origen,vName(r.viviendaId)].filter(Boolean).join(' · '):[r.municipio,precioV(r)].filter(Boolean).join(' · ')}
 const vName=id=>{const v=id&&get('viviendas',id);return v?name('viviendas',v):''};
 function card(k,r){
  const d=r[dateF[k][0]];
@@ -596,7 +598,7 @@ const FORM={
   ['#','Si vende'],['inmuebleVenta','Qué propiedad tiene'],['poblacionVenta','Población','select',()=>munOpts()],['urbanizacion','Urbanización','select',x=>urbOpts(x.poblacionVenta)],['tiempoPensando','Hace cuánto piensa vender'],['motivo','Motivo','select',()=>O(MOT)],['plazo','Plazo','select',()=>O(PLZ)],['motivoDetalle','Explicación breve','area',0,'w6'],
   ['#','Si es propietario'],['viviendaComprada','Vivienda que compró','text',0,'w6'],['compradaEn','Fecha de compra','date'],['ultimoEnvio','Último envío de campaña','date'],['campana','Campaña de información','select',()=>[['','No incluir'],['6','Cada 6 meses'],['12','Cada 12 meses']]],['canal','Canal','select',()=>Object.entries(CAN)],['consentimiento','Ha aceptado recibir información (obligatorio para enviarle la campaña)','check',0,'w6'],
   ['#','Seguimiento'],['cita','Próxima cita','date',0,'w3'],['citaHora','Hora','time',0,'w3'],['interesMasViviendas','Le interesan más viviendas','check'],['interesAsesoria','Quiere asesoría financiera','check'],['cerradoEn','Fecha de cierre','date'],['notas','Notas','area',0,'w6'],['noContactar','No volver a contactar','check',0,'w6']],
- viviendas:[['alias','Referencia / alias'],['palabra','Palabra clave Instagram (una palabra, sin espacios)'],['estado','Estado','select',()=>ST('viviendas')],['direccion','Dirección *','text',0,'w6'],['municipio','Municipio','select',()=>munOpts()],['urbanizacion','Urbanización','select',x=>urbOpts(x.municipio)],['tipo','Tipo','select',()=>O(TIP)],['tipoCaptacion','Captación','select',()=>O(['Exclusiva','No exclusiva'])],['captadoPor','Captada por','select',()=>[['','Yo'],['casamares','Otro compañero de Casamares'],['otra','Otra agencia o particular']]],['precio','Precio de salida (solo números)'],['habitaciones','Hab.','number',0,'w2'],['banos','Baños','number',0,'w2'],['m2','m²','number',0,'w2'],['m2Parcela','m² parcela','number',0,'w2'],['planta','Planta','text',0,'w2'],['certificado','Cert. energético','text',0,'w2'],['extras','Características (separadas por coma)','text',0,'w6'],['urlAnuncio','Enlace del anuncio','url',0,'w6'],['propietarioNombre','Propietario'],['propietarioTelefono','Teléfono propietario','tel'],['propietarioEmail','Email propietario','email','','w6'],['captadoEn','Fecha de captación','date'],['vendidaEn','Fecha de venta','date'],['proximaAccion','Próxima acción','date',0,'w3'],['proximaHora','Hora','time',0,'w3'],['descripcion','Descripción (la ve todo el equipo)','area',0,'w6'],['notas','Notas privadas','area',0,'w6']]};
+ viviendas:[['alias','Referencia / alias'],['palabra','Palabra clave Instagram (una palabra, sin espacios)'],['estado','Estado','select',()=>ST('viviendas')],['direccion','Dirección *','text',0,'w6'],['municipio','Municipio','select',()=>munOpts()],['urbanizacion','Urbanización','select',x=>urbOpts(x.municipio)],['tipo','Tipo','select',()=>O(TIP)],['tipoCaptacion','Captación','select',()=>O(['Exclusiva','No exclusiva'])],['captadoPor','Captada por','select',()=>[['','Yo'],['casamares','Otro compañero de Casamares'],['otra','Otra agencia o particular']]],['precio','Precio de salida (solo números)'],['precioActual','Actualización de precio (solo números)'],['habitaciones','Hab.','number',0,'w2'],['banos','Baños','number',0,'w2'],['m2','m²','number',0,'w2'],['m2Parcela','m² parcela','number',0,'w2'],['planta','Planta','text',0,'w2'],['certificado','Cert. energético','text',0,'w2'],['extras','Características (separadas por coma)','text',0,'w6'],['urlAnuncio','Enlace del anuncio','url',0,'w6'],['propietarioNombre','Propietario'],['propietarioTelefono','Teléfono propietario','tel'],['propietarioEmail','Email propietario','email','','w6'],['captadoEn','Fecha de captación','date'],['vendidaEn','Fecha de venta','date'],['proximaAccion','Próxima acción','date',0,'w3'],['proximaHora','Hora','time',0,'w3'],['descripcion','Descripción (la ve todo el equipo)','area',0,'w6'],['notas','Notas privadas','area',0,'w6']]};
 // Noticia: aviso de una posible venta. Pide dirección y una nota; el nombre es opcional.
 FORM.noticia=[['estado','Estado','select',()=>ST('fichas'),'w6'],['municipio','Municipio','select',()=>munOpts()],['urbanizacion','Urbanización','select',x=>urbOpts(x.municipio)],['calle','Dirección (calle) *','text',0,'w6'],['numero','Nº finca','text',0,'w2'],['piso','Piso','text',0,'w2'],['puerta','Puerta','text',0,'w2'],['notas','Nota: de qué se trata *','area',0,'w6'],['nombre','Nombre (opcional)'],['telefono','Teléfono (opcional)','tel'],['recordatorio','Revisar el día','date',0,'w3'],['recordatorioHora','Hora','time',0,'w3'],['noticia','Es una noticia','check',0,'w6']];
 const REQ={fichas:'calle',leads:'nombre',viviendas:'direccion'},TI={fichas:'puerta',leads:'cliente',viviendas:'propiedad'};
@@ -617,7 +619,7 @@ async function saveForm(next){
  if(busy)return;const {k,id,orig}=ed,val={};document.querySelectorAll('#frm [data-f]').forEach(i=>val[i.dataset.f]=i.type==='checkbox'?i.checked:i.value.trim());
  if(!val[REQ[k]]){document.querySelector(`#frm [data-f=${REQ[k]}]`).focus();toast('Completa el campo obligatorio');return}
  if(ed.noticia&&val.noticia&&!val.notas){document.querySelector('#frm [data-f=notas]').focus();toast('Escribe una nota para saber de qué se trata');return}
- if(k==='viviendas'&&'precio' in val)val.precio=fmtPrecio(val.precio);
+ if(k==='viviendas'){for(const f of ['precio','precioActual'])if(f in val)val[f]=fmtPrecio(val[f])}
  const old=id?{...get(k,id)}:null;
  if(!id&&val.telefono){const dup=['fichas','leads'].flatMap(q=>S[q].map(r=>[q,r])).find(([,r])=>samePhone(r.telefono,val.telefono));if(dup&&!confirm(`Ese teléfono ya está en «${name(...dup)}». ¿Guardar de todos modos?`))return}
  // Al editar solo se envía lo que cambió, para no pisar otro dispositivo.
@@ -625,6 +627,8 @@ async function saveForm(next){
  if(old&&!Object.keys(data).length){close();return}
  if('ownerUid' in data)data.ownerNombre=ownerName({ownerUid:data.ownerUid,ownerNombre:data.ownerUid===me.uid?me.nombre:''});
  const push={};
+ // Cada cambio de precio queda en el historial de la propiedad (sale en la ficha y en el informe).
+ if(k==='viviendas'&&old&&('precioActual' in data||'precio' in data)){const ajuste='precioActual' in data;push.historialPrecios={tipo:ajuste?'ajuste':'salida',de:ajuste?precioV(old):fmtPrecio(old.precio),a:ajuste?(data.precioActual||fmtPrecio(val.precio)):data.precio,ts:Date.now(),fecha:when(Date.now())}}
  if(!id){Object.assign(data,{fecha:new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'2-digit',year:'numeric'}),fechaISO:iso(),createdAt:Date.now()});Object.assign(data,closing(k,'',val.estado,val));if(k==='viviendas'&&!data.captadoEn)data.captadoEn=iso()}
  else if(data.estado){const c=closing(k,old.estado,data.estado,val);for(const f in c)if(!data[f])data[f]=c[f];push.historialEstados={de:old.estado||'',a:data.estado,ts:Date.now()}}
  const vis=k==='fichas'&&visit(old,val.recordatorio,val.recordatorioHora);if(vis)push.historialVisitas=vis;
@@ -634,8 +638,8 @@ async function saveForm(next){
 }
 function visit(old,d,h){const a=old?.recordatorio||'',b=old?.recordatorioHora||'';d=d||'';h=h||'';if(a===d&&b===h)return null;const L=(x,y)=>fmt(x)+(y?' '+y:'');const texto=d&&!a?`Visita programada para ${L(d,h)}`:d?`Visita reprogramada: ${L(a,b)} → ${L(d,h)}`:a?`Recordatorio completado o eliminado (${L(a,b)})`:'';return texto?{texto,fecha:when(Date.now()),ts:Date.now()}:null}
 function detail(k,r){
- const s=score(k,r),tl=[...(r.notasSeguimiento||[]).map(n=>({nota:1,ts:n.ts,f:n.fecha,t:(n.tipo&&n.tipo!=='nota'?n.tipo+(n.viviendaId?' · '+vName(n.viviendaId):'')+': ':'')+n.texto})),...(r.historialVisitas||[]).map(n=>({ts:n.ts,f:n.fecha,t:n.texto})),...(r.historialEstados||[]).map(n=>({ts:n.ts,f:when(n.ts),t:`Estado: ${E[k][n.de]?.[0]||'-'} → ${E[k][n.a]?.[0]||n.a}`}))].sort((a,b)=>(b.ts||0)-(a.ts||0));
- const skip=['estado','noContactar','notas','viviendaId'],rows=FORM[k].filter(f=>f[0]!=='#'&&!skip.includes(f[0])&&r[f[0]]).map(f=>{let v=r[f[0]];if(f[2]==='date')v=fmt(v);if(k==='viviendas'&&f[0]==='precio')v=fmtPrecio(v);if(v===true)v='Sí';if(f[2]==='select')v=f[3]().find(o=>o[0]===v)?.[1]||v;const u=f[2]==='url'&&safeUrl(v);return `<div class="line"><span class="mute small">${f[1].replace(' *','')}</span><span style="overflow-wrap:anywhere;text-align:right">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">Ver anuncio</a>`:esc(v)}</span></div>`}).join('');
+ const s=score(k,r),tl=[...(r.notasSeguimiento||[]).map(n=>({nota:1,ts:n.ts,f:n.fecha,t:(n.tipo&&n.tipo!=='nota'?n.tipo+(n.viviendaId?' · '+vName(n.viviendaId):'')+': ':'')+n.texto})),...(r.historialVisitas||[]).map(n=>({ts:n.ts,f:n.fecha,t:n.texto})),...(r.historialPrecios||[]).map(n=>({ts:n.ts,f:n.fecha,t:`${n.tipo==='salida'?'Precio de salida cambiado':'Precio actualizado'}: ${n.de||'-'} → ${n.a||'-'}`})),...(r.historialEstados||[]).map(n=>({ts:n.ts,f:when(n.ts),t:`Estado: ${E[k][n.de]?.[0]||'-'} → ${E[k][n.a]?.[0]||n.a}`}))].sort((a,b)=>(b.ts||0)-(a.ts||0));
+ const skip=['estado','noContactar','notas','viviendaId'],rows=FORM[k].filter(f=>f[0]!=='#'&&!skip.includes(f[0])&&r[f[0]]).map(f=>{let v=r[f[0]];if(f[2]==='date')v=fmt(v);if(k==='viviendas'&&(f[0]==='precio'||f[0]==='precioActual'))v=fmtPrecio(v);if(v===true)v='Sí';if(f[2]==='select')v=f[3]().find(o=>o[0]===v)?.[1]||v;const u=f[2]==='url'&&safeUrl(v);return `<div class="line"><span class="mute small">${f[1].replace(' *','')}</span><span style="overflow-wrap:anywhere;text-align:right">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">Ver anuncio</a>`:esc(v)}</span></div>`}).join('');
  const mt=matches().filter(m=>k==='leads'?m.l.id===r.id:k==='viviendas'?m.v.id===r.id:false).slice(0,6),ints=k==='viviendas'?S.leads.filter(l=>l.viviendaId===r.id):[];
  const prom=(k==='fichas'&&r.estado==='captado')||(k==='leads'&&sells(r)&&(r.estado==='cerrado'||hasProp(r)));
  modal(`<div class="between"><div><h1>${esc(name(k,r))}</h1><p class="mute">${esc(sub(k,r))}</p>${tag(k,r)} <span class="tag">Responsable: ${esc(ownerName(r))}</span></div>${ring(k,r)}</div>
@@ -676,7 +680,7 @@ let wa=null;
 function waForm(k,r,tid,propId){wa={k,id:r.id,propId};const ca=r.idioma==='ca',tp=tid||(k==='viviendas'?'own':k==='fichas'?'seg':r.estado==='nuevo'?(sells(r)?'ven':'com'):'seg');
  modal(`<h2>WhatsApp para ${esc(k==='viviendas'?(r.propietarioNombre||'propietario'):name(k,r))}</h2><div class="form" style="margin-top:16px"><label>Plantilla<select id="wt">${T0.map(t=>`<option value="${t.id}" ${t.id===tp?'selected':''}>${t.n}</option>`).join('')}</select></label><label>Idioma<select id="wl"><option value="es">Español</option><option value="ca" ${ca?'selected':''}>Catalán</option></select></label><label class="w6">Mensaje<textarea id="wm" style="min-height:170px"></textarea></label></div><p class="small mute">Se abre WhatsApp con el texto. Nada se envía hasta que tú pulses enviar.</p><div class="foot"><button class="btn" data-a="close">Cancelar</button><button class="btn wa" data-a="waGo">Abrir WhatsApp</button></div>`);waFill();}
 function waFill(){const r=get(wa.k,wa.id),t=T0.find(x=>x.id===$('wt').value),l=$('wl').value,v=get('viviendas',wa.propId||r.viviendaId),nm=wa.k==='viviendas'?r.propietarioNombre:r.nombre,[df,hf]=dateF[wa.k];
- const pr=v?[[v.tipo,v.municipio].filter(Boolean).join(' en '),v.habitaciones&&v.habitaciones+(l==='ca'?' hab.':' hab.'),v.m2&&v.m2+' m²',v.precio].filter(Boolean).join(', '):'[completa la propiedad]';
+ const pr=v?[[v.tipo,v.municipio].filter(Boolean).join(' en '),v.habitaciones&&v.habitaciones+(l==='ca'?' hab.':' hab.'),v.m2&&v.m2+' m²',precioV(v)].filter(Boolean).join(', '):'[completa la propiedad]';
  const c=r[df]?(l==='ca'?` del ${fmt(r[df])}`:` del ${fmt(r[df])}`)+(r[hf]?(l==='ca'?` a les ${r[hf]}`:` a las ${r[hf]}`):''):'';
  const map={yo:me.nombre,nombre:nm?' '+nm:'',propiedad:pr||'[completa la propiedad]',cita:c,contenido:(cfg.campana||'').trim()||'[completa el contenido de la campaña]'};$('wm').value=(cfg.plantillas[t.id]?.[l]??t[l]).replace(/\{(yo|nombre|propiedad|cita|contenido)\}/g,(m,x)=>map[x])}
 function settings(){modal(`<h2>Ajustes</h2><p class="small mute">Se guardan en este dispositivo.</p><div class="form" style="margin-top:14px"><label class="w3">Meta captaciones<input type="number" min="1" id="c1" value="${esc(cfg.cap)}"></label><label class="w3">Meta ventas<input type="number" min="1" id="c2" value="${esc(cfg.ven)}"></label><label class="w3">Meta prospecciones<input type="number" min="0" id="c4" placeholder="Sin meta" value="${esc(cfg.pro||'')}"></label><label class="w3">Meta noticias<input type="number" min="0" id="c5" placeholder="Sin meta" value="${esc(cfg.not||'')}"></label><label class="w6">Apariencia<select id="c3"><option value="">Automática</option><option value="light" ${cfg.theme==='light'?'selected':''}>Clara</option><option value="dark" ${cfg.theme==='dark'?'selected':''}>Oscura</option></select></label><h3>Tus zonas de trabajo</h3><p class="w6 small mute" style="margin:0">${esc(myZ().map(zName).join(', ')||'Todavía no has elegido zonas.')}</p><div class="w6"><button class="btn s" data-a="zEdit" data-u="${esc(me.uid)}">Elegir zonas</button></div><h3>Tu semana</h3>${semUI()}<h3>Plantillas de WhatsApp</h3>${T0.map(t=>['es','ca'].map(l=>`<label class="w6">${t.n} (${l==='es'?'español':'catalán'})<textarea data-tpl="${t.id}" data-l="${l}">${esc(cfg.plantillas[t.id]?.[l]??t[l])}</textarea></label>`).join('')).join('')}</div><div class="foot"><button class="btn" data-a="close">Cancelar</button><button class="btn p" data-a="saveCfg">Guardar</button></div>`)}
@@ -844,7 +848,7 @@ async function deleteFotos(id){if(DEMO){delete fotosDemo[id];return}const s=awai
 /* ---------- Ficha para clientes: solo datos compartibles ---------- */
 let K=null;
 function fichaForm(r){K={id:r.id,blob:null};modal(`<h2>Ficha para clientes</h2><p class="small mute">No incluye propietario, notas privadas, historial ni enlace del anuncio. Revisa que la descripción no contenga datos privados.</p><div class="form" style="margin-top:14px"><label class="chk w6"><input type="checkbox" id="kd"> Mostrar la dirección exacta</label><label class="w6">Descripción<textarea id="kt" style="min-height:130px">${esc(r.descripcion||'')}</textarea></label><label class="w3">Tu teléfono<input type="tel" id="kp" value="${esc(cfg.telefono||'')}"></label><label class="w3">Firma (opcional)<input id="kf" value="${esc(cfg.firma||'')}"></label></div><p id="kmsg" class="small mute" role="status"></p><div class="foot"><button class="btn" data-a="close">Cerrar</button><button class="btn" data-a="kshare" id="kshare" hidden>Compartir</button><button class="btn" data-a="khtml">Interactiva</button><button class="btn p" data-a="kpdf">PDF</button></div>`)}
-function fichaData(){const r=get('viviendas',K.id),muni=(r.municipio||'').replace('Barcelona - ','');return{titulo:(r.tipo||'Propiedad')+(muni?' en '+muni:''),dir:$('kd').checked?[r.direccion,r.municipio].filter(Boolean).join(', '):r.municipio||'',precio:r.precio||'',desc:$('kt').value.trim(),
+function fichaData(){const r=get('viviendas',K.id),muni=(r.municipio||'').replace('Barcelona - ','');return{titulo:(r.tipo||'Propiedad')+(muni?' en '+muni:''),dir:$('kd').checked?[r.direccion,r.municipio].filter(Boolean).join(', '):r.municipio||'',precio:precioV(r),desc:$('kt').value.trim(),
  specs:[[r.m2,'m²'],[r.habitaciones,'hab.'],[r.banos,+r.banos===1?'baño':'baños'],[r.m2Parcela,'m² parcela']].filter(x=>x[0]).map(x=>x.join(' ')).concat(r.planta?['Planta '+r.planta]:[]),extras:(r.extras||'').split(',').map(x=>x.trim()).filter(Boolean),cert:r.certificado||'',tel:$('kp').value.trim(),firma:$('kf').value.trim(),yo:me.nombre}}
 const fileName=(d,e)=>norm(d.titulo).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+'.'+e;
 async function makeFicha(tipo){
@@ -913,11 +917,16 @@ async function pdfInforme(v,d,o){
  const head=t=>{need(16);y+=5;text(t,14,'bold',NAVY,1);p.setDrawColor(...ACC);p.setLineWidth(.6);p.line(M,y+1.2,M+24,y+1.2);y+=5};
  const day=f=>String(f||'').split(',')[0];
  text('INFORME DE LA PROPIEDAD',9.5,'bold',ACC,1);text(name('viviendas',v),20,'bold',NAVY,1);
- const sub=[v.alias?v.direccion:'',v.municipio].filter(Boolean).join(' · ');if(sub)text(sub,10.5,'normal',MUTE,0);if(v.precio)text('Precio de salida: '+v.precio,10.5,'normal',MUTE,0);
+ const sub=[v.alias?v.direccion:'',v.municipio].filter(Boolean).join(' · ');if(sub)text(sub,10.5,'normal',MUTE,0);if(v.precio)text('Precio de salida: '+fmtPrecio(v.precio)+(v.precioActual?'   |   Precio actual: '+fmtPrecio(v.precioActual):''),10.5,'normal',MUTE,0);
  text(`Periodo: ${o.d1?fmt(o.d1):'desde el inicio'} - ${fmt(o.d2||iso())}   |   Fecha del informe: ${fmt(iso())}`,10.5,'normal',MUTE,5);
  const dias=v.captadoEn?Math.max(0,Math.round((new Date((v.vendidaEn||iso())+'T12:00')-new Date(v.captadoEn+'T12:00'))/864e5)):null;
  const box=[[d.ints.length,d.ints.length===1?'Interesado':'Interesados'],[d.vis.length,d.vis.length===1?'Visita realizada':'Visitas realizadas'],...(dias!==null?[[dias,dias===1?'Día en el mercado':'Días en el mercado']]:[])],bw=(W-2*M-(box.length-1)*5)/box.length;
  box.forEach(([n,t],i)=>{const x=M+i*(bw+5);p.setFillColor(...SOFT);p.roundedRect(x,y,bw,22,3,3,'F');font(20,'bold',NAVY);p.text(String(n),x+bw/2,y+11,{align:'center'});font(9,'normal',MUTE);p.text(t,x+bw/2,y+17.5,{align:'center'})});y+=26;
+ // Evolución del precio: el de salida y cada ajuste registrado.
+ const hp=(v.historialPrecios||[]).filter(x=>x&&x.ts).sort((a,b)=>a.ts-b.ts);
+ if(hp.length){head('Evolución del precio');if(v.precio)text(`Precio de salida: ${fmtPrecio(hp.find(x=>x.tipo==='salida')?.de||v.precio)}${v.captadoEn?'  ·  captada el '+fmt(v.captadoEn):''}`,10.5,'normal',INK,1.5);
+  hp.forEach(x=>{need(8);text(`${day(x.fecha)}  ·  ${x.tipo==='salida'?'Precio de salida cambiado':'Ajuste de precio'}: ${x.de||'-'} -> ${x.a||'-'}`,10.5,'normal',INK,1.5)});
+  text('Precio actual: '+precioV(v),10.5,'bold',NAVY,2)}
  head('Visitas y comentarios');
  if(!d.vis.length)text('No hay visitas registradas en este periodo.',10.5,'normal',MUTE);
  d.vis.forEach((x,i)=>{need(16);text(`${day(x.f)}${x.c?'  ·  '+x.c:''}`,10.5,'bold',NAVY,0.5);text(!x.t||x.t==='Contacto realizado'?'Sin comentarios registrados.':x.t,10,'normal',INK,2.5,M+4);if(i<d.vis.length-1){p.setDrawColor(...LINE);p.setLineWidth(.2);p.line(M,y,W-M,y);y+=2}});
@@ -970,7 +979,7 @@ document.addEventListener('dragleave',e=>e.target.closest?.('[data-drop]')?.clas
 document.addEventListener('drop',e=>{const c=e.target.closest('[data-drop]');if(c&&drag&&c.dataset.dk===drag.k){e.preventDefault();c.classList.remove('over');setEstado(drag.k,drag.id,c.dataset.drop)}drag=null});
 $('q').addEventListener('input',draw);
 // Precio de la propiedad: se escriben solo números y aparecen los puntos y el € solos.
-document.addEventListener('input',e=>{const t=e.target;if(!ed||ed.k!=='viviendas'||!t.matches('#frm [data-f=precio]')||!/^[\d.\s€]*$/.test(t.value))return;const v=fmtPrecio(t.value.replace(/[^\d]/g,''));if(v!==t.value){t.value=v;const p=Math.max(0,v.length-2);t.setSelectionRange(p,p)}});
+document.addEventListener('input',e=>{const t=e.target;if(!ed||ed.k!=='viviendas'||!t.matches('#frm [data-f=precio],#frm [data-f=precioActual]')||!/^[\d.\s€]*$/.test(t.value))return;const v=fmtPrecio(t.value.replace(/[^\d]/g,''));if(v!==t.value){t.value=v;const p=Math.max(0,v.length-2);t.setSelectionRange(p,p)}});
 
 /* ---------- Arranque ---------- */
 if(DEMO){
