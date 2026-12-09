@@ -241,10 +241,13 @@ function start(){
 }
 function stop(){unsubs.forEach(f=>f());unsubs=[];EV=[];evSrc={};S={fichas:[],leads:[],viviendas:[]};raw={viviendas:[],viviendasPriv:[]};team=[];loaded={};pending={}}
 async function setEstado(k,id,to){
- const r=get(k,id);if(!r||r.estado===to)return;
+ const r=get(k,id);if(!r||r.estado===to)return;const from=r.estado||'';
  const ok=await save(k,id,{estado:to,...closing(k,r.estado,to,r)},{historialEstados:{de:r.estado||'',a:to,ts:Date.now()}});
  if(ok)toast('Estado actualizado');
+ if(ok)autoProp(k,id,from);
 }
+// Al pasar una puerta a «Captado» se crea su propiedad (cuenta en Propiedades y en las metas) y se abre para completarla.
+function autoProp(k,id,from){const x=get(k,id);if(k==='fichas'&&x&&x.estado==='captado'&&from!=='captado'&&!x.promovidoA&&!x.noContactar)promote(k,x).then(ok=>{if(ok)toast('Pasada a Propiedades: completa sus datos')})}
 function closing(k,from,to,r={}){
  const f={fichas:['captado','captadoEn'],leads:['cerrado','cerradoEn'],viviendas:['vendida','vendidaEn']}[k];
  if(to===f[0]&&from!==to)return{[f[1]]:r[f[1]]||iso()};
@@ -327,7 +330,8 @@ function matches(){
  return out.sort((a,b)=>b.s-a.s);
 }
 // Métricas: el administrador ve solo las suyas; el gerente, las de la persona elegida o las de todo el equipo.
-const mL=k=>isAdmin()&&!isGer()?S[k].filter(r=>r.ownerUid===me.uid):L(k);
+// (los registros sin responsable son los anteriores al equipo, del administrador)
+const mL=k=>isAdmin()&&!isGer()?S[k].filter(r=>r.ownerUid===me.uid||!r.ownerUid):L(k);
 const teamN=()=>isGer()&&!ui.persona?Math.max(1,people().length):1;
 const metaWho=()=>!isAdmin()?'':!isGer()?'Tus métricas':!ui.persona?`Todo el equipo (${plural(teamN(),'persona')})`:ui.persona==='-'?'Sin responsable':ui.persona===me.uid?'Tus métricas':'Métricas de '+(team.find(t=>t.id===ui.persona)?.nombre||'');
 function results(m=iso().slice(0,7),who=''){
@@ -611,7 +615,7 @@ async function saveForm(next){
  const vis=k==='fichas'&&visit(old,val.recordatorio,val.recordatorioHora);if(vis)push.historialVisitas=vis;
  busy=true;const newId=id||uid(k),pr=save(k,newId,data,push);busy=false;
  if(next)form(k,null,{municipio:val.municipio,urbanizacion:val.urbanizacion,calle:val.calle,numero:val.numero});else{close();if(k==='viviendas'&&!id)fotosForm({id:newId});else offerCal(k,old,{...old,...val,id:newId})}
- if(await pr)toast('Guardado');
+ if(await pr){toast('Guardado');if(!next)autoProp(k,newId,old?.estado||'')}
 }
 function visit(old,d,h){const a=old?.recordatorio||'',b=old?.recordatorioHora||'';d=d||'';h=h||'';if(a===d&&b===h)return null;const L=(x,y)=>fmt(x)+(y?' '+y:'');const texto=d&&!a?`Visita programada para ${L(d,h)}`:d?`Visita reprogramada: ${L(a,b)} → ${L(d,h)}`:a?`Recordatorio completado o eliminado (${L(a,b)})`:'';return texto?{texto,fecha:when(Date.now()),ts:Date.now()}:null}
 function detail(k,r){
@@ -641,7 +645,7 @@ async function saveLog(k,id){
  // Una simple nota no borra la cita pendiente.
  if(tipo!=='nota'||ld){if(ld!==(r[df]||''))data[df]=ld;if(lh!==(r[hf]||''))data[hf]=lh;if(k==='fichas'){const v=visit(r,ld,lh);if(v)push.historialVisitas=v}}
  if(st&&st!==r.estado){Object.assign(data,{estado:st},closing(k,r.estado,st,r));push.historialEstados={de:r.estado||'',a:st,ts:Date.now()}}
- const before={...r};close();offerCal(k,before,{...r,...data,id});if(await save(k,id,data,push))toast('Registrado');
+ const before={...r};close();offerCal(k,before,{...r,...data,id});if(await save(k,id,data,push)){toast('Registrado');autoProp(k,id,before.estado||'')}
 }
 function campPanel(l){const en=l.filter(enCampana),ya=en.filter(toca).sort((a,b)=>nextSend(a).localeCompare(nextSend(b))),sin=l.filter(r=>isP(r)&&r.campana&&!r.consentimiento&&!r.noContactar).length,prox=en.filter(r=>!toca(r)).sort((a,b)=>nextSend(a).localeCompare(nextSend(b)))[0];
  return `<section class="card" style="margin-bottom:16px"><div class="between"><div><h2>Campaña para propietarios</h2><p class="small mute">${plural(en.length,'propietario')} en campaña · <b>${ya.length} ${ya.length===1?'envío toca':'envíos tocan'} ahora</b>${sin?` · ${sin} sin consentimiento`:''}${prox?` · Próximo: ${fmt(nextSend(prox))}`:''}</p></div>${ya.some(r=>r.email&&r.canal!=='whatsapp')?'<button class="btn s" data-a="mails">Copiar emails</button>':''}</div>
@@ -678,7 +682,7 @@ function ics(k,r){if(!r[dateF[k][0]])return;const c=calData(k,r),e=s=>String(s||
 async function promote(k,r){
  if(r.promovidoA){const v=get('viviendas',r.promovidoA);if(v)return detail('viviendas',v);toast('La propiedad ya no existe');return}
  if(busy)return;busy=true;const id=uid('viviendas'),data={alias:'',direccion:k==='fichas'?addr(r):r.inmuebleVenta||'Por completar',municipio:r.municipio||r.poblacionVenta||'',zona:r.zona||'',ownerUid:r.ownerUid||me.uid,ownerNombre:r.ownerUid?ownerName(r):me.nombre,propietarioNombre:name('leads',r)||'',propietarioTelefono:r.telefono||'',notas:r.notas||'',estado:'en-venta',captadoEn:r.captadoEn||r.cerradoEn||iso(),fecha:new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'2-digit',year:'numeric'}),fechaISO:iso(),createdAt:Date.now()};
- const ok=await save('viviendas',id,data)&&await save(k,r.id,{promovidoA:id});busy=false;if(ok)form('viviendas',{id,...data});
+ const ok=await save('viviendas',id,data)&&await save(k,r.id,{promovidoA:id});busy=false;if(ok)form('viviendas',{id,...data});return ok;
 }
 function restore(){const i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=async()=>{try{const j=JSON.parse(await i.files[0].text()),src=Array.isArray(j)?{fichas:j}:j,todo=[];for(const k in S)for(const r of src[k]||[])if(r&&r.id&&!get(k,r.id))todo.push([k,r]);
  if(!todo.length)return toast('No hay nada nuevo que restaurar');if(!confirm(`Se añadirán ${todo.length} registros que no existen ahora. No se modificará ninguno. ¿Continuar?`))return;let n=0;for(const [k,{id,...d}] of todo)if((isAdmin()||Object.assign(d,{ownerUid:me.uid,ownerNombre:me.nombre}))&&await save(k,id,d))n++;toast(`${n} registros restaurados`)}catch(e){toast('Ese archivo no es una copia válida')}};i.click()}
