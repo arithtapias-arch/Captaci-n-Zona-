@@ -629,8 +629,10 @@ function form(k,r,preset={}){
   let i;if(t==='select'){const op=o(x);if(!op.some(([a])=>a===String(v)))op.unshift([String(v),String(v)||'-']);i=`<select data-f="${f}">${op.map(([a,b])=>`<option value="${esc(a)}" ${a===String(v)?'selected':''}>${esc(b)}</option>`).join('')}</select>`}
   else if(t==='area')i=`<textarea data-f="${f}">${esc(v)}</textarea>`;else if(t==='list')i=`<input data-f="${f}" list="dl-${f}" value="${esc(v)}"><datalist id="dl-${f}">${o.map(m=>`<option value="${esc(m)}">`).join('')}</datalist>`;
   else i=`<input type="${t}" data-f="${f}" value="${esc(v)}" ${t==='number'?'min="0"':''}>`;return `<label class="${c}">${l}${i}</label>`};
- const nt=k==='fichas'&&!!x.noticia;ed.noticia=nt;
- modal(`<h2>${r?'Editar':'Nueva ficha:'} ${nt?'noticia':TI[k]}</h2><div class="form" id="frm" style="margin-top:16px">${[...(nt?FORM.noticia:FORM[k]),...(isAdmin()?[['ownerUid','Responsable','select',()=>[[me.uid,me.nombre],...team.filter(t=>t.id!==me.uid&&ACT.includes(t.rol)).map(t=>[t.id,t.nombre])],'w6']]:[])].map(inp).join('')}</div><div class="foot"><button class="btn" data-a="close">Cancelar</button>${k==='fichas'&&!r&&!nt?'<button class="btn" data-a="saveNext">Guardar y siguiente puerta</button>':''}<button class="btn p" data-a="save">Guardar</button></div>`);
+ const nt=k==='fichas'&&!!x.noticia;ed.noticia=nt;NEWDOCS={};
+ // Documentación: se puede elegir ya en el formulario y se sube al guardar (solo administradores y gerente).
+ const dq=k==='viviendas'&&isAdmin()?`<div class="w6 docs" style="margin-top:6px"><h3>${r?'Añadir documentación':'Documentación'}</h3><p class="small mute" style="margin:0 0 4px">PDF o fotos, hasta 10 MB cada uno. Se guardan al pulsar «Guardar».</p>${DOCT.map(([t,n])=>`<div class="dt"><div style="min-width:0;flex:1"><b>${esc(n)}</b><div class="small mute" data-dql="${t}">Sin archivos nuevos</div></div><label class="btn s">Añadir<input type="file" data-dnew="${t}" accept="application/pdf,image/*" multiple hidden></label></div>`).join('')}</div>`:'';
+ modal(`<h2>${r?'Editar':'Nueva ficha:'} ${nt?'noticia':TI[k]}</h2><div class="form" id="frm" style="margin-top:16px">${[...(nt?FORM.noticia:FORM[k]),...(isAdmin()?[['ownerUid','Responsable','select',()=>[[me.uid,me.nombre],...team.filter(t=>t.id!==me.uid&&ACT.includes(t.rol)).map(t=>[t.id,t.nombre])],'w6']]:[])].map(inp).join('')}${dq}</div><div class="foot"><button class="btn" data-a="close">Cancelar</button>${k==='fichas'&&!r&&!nt?'<button class="btn" data-a="saveNext">Guardar y siguiente puerta</button>':''}<button class="btn p" data-a="save">Guardar</button></div>`);
 }
 let busy=false;
 async function saveForm(next){
@@ -642,7 +644,8 @@ async function saveForm(next){
  if(!id&&val.telefono){const dup=['fichas','leads'].flatMap(q=>S[q].map(r=>[q,r])).find(([,r])=>samePhone(r.telefono,val.telefono));if(dup&&!confirm(`Ese teléfono ya está en «${name(...dup)}». ¿Guardar de todos modos?`))return}
  // Al editar solo se envía lo que cambió, para no pisar otro dispositivo.
  const data={};for(const f in val)if(!id||val[f]!==orig[f])data[f]=val[f];
- if(old&&!Object.keys(data).length){close();return}
+ const q=k==='viviendas'&&Object.values(NEWDOCS).some(a=>a.length)?NEWDOCS:null;NEWDOCS={};
+ if(old&&!Object.keys(data).length){close();if(q)upQueued(id,q);return}
  if('ownerUid' in data)data.ownerNombre=ownerName({ownerUid:data.ownerUid,ownerNombre:data.ownerUid===me.uid?me.nombre:''});
  const push={};
  // Cada cambio de precio queda en el historial de la propiedad (sale en la ficha y en el informe).
@@ -652,7 +655,7 @@ async function saveForm(next){
  const vis=k==='fichas'&&visit(old,val.recordatorio,val.recordatorioHora);if(vis)push.historialVisitas=vis;
  busy=true;const newId=id||uid(k),pr=save(k,newId,data,push);busy=false;
  if(next)form(k,null,{municipio:val.municipio,urbanizacion:val.urbanizacion,calle:val.calle,numero:val.numero});else{close();if(k==='viviendas'&&!id)fotosForm({id:newId});else offerCal(k,old,{...old,...val,id:newId})}
- if(await pr){toast('Guardado');if(!next)autoProp(k,newId,old?.estado||'')}
+ if(await pr){toast('Guardado');if(!next)autoProp(k,newId,old?.estado||'');if(q)upQueued(newId,q)}
 }
 function visit(old,d,h){const a=old?.recordatorio||'',b=old?.recordatorioHora||'';d=d||'';h=h||'';if(a===d&&b===h)return null;const L=(x,y)=>fmt(x)+(y?' '+y:'');const texto=d&&!a?`Visita programada para ${L(d,h)}`:d?`Visita reprogramada: ${L(a,b)} → ${L(d,h)}`:a?`Recordatorio completado o eliminado (${L(a,b)})`:'';return texto?{texto,fecha:when(Date.now()),ts:Date.now()}:null}
 function detail(k,r){
@@ -661,7 +664,7 @@ function detail(k,r){
  const mt=matches().filter(m=>k==='leads'?m.l.id===r.id:k==='viviendas'?m.v.id===r.id:false).slice(0,6),ints=k==='viviendas'?S.leads.filter(l=>l.viviendaId===r.id):[];
  const prom=(k==='fichas'&&r.estado==='captado')||(k==='leads'&&sells(r)&&(r.estado==='cerrado'||hasProp(r)));
  modal(`<div class="between"><div><h1>${esc(name(k,r))}</h1><p class="mute">${esc(sub(k,r))}</p>${tag(k,r)} <span class="tag">Responsable: ${esc(ownerName(r))}</span></div>${ring(k,r)}</div>
- <div class="row" style="margin:16px 0">${contactBtns(k,r)}${can(k,r)?`<button class="btn p s" data-a="log" ${attrs(k,r)}>Registrar</button><button class="btn s" data-a="edit" ${attrs(k,r)}>Editar</button>`:'<span class="mute small">Propiedad de un compañero: solo lectura.</span>'}${k==='viviendas'?`${can(k,r)?`<button class="btn s" data-a="fotos" ${attrs(k,r)}>Fotos</button>`:''}<button class="btn s" data-a="ficha" ${attrs(k,r)}>Ficha para clientes</button>${can(k,r)?`<button class="btn s" data-a="informe" ${attrs(k,r)}>Informe PDF</button>`:''}${r.estado==='en-venta'?`<button class="btn s" data-a="weblinks" ${attrs(k,r)}>Enlaces web</button>`:''}`:''}${r[dateF[k][0]]?calBtns(k,r):''}${k==='leads'&&can(k,r)&&!isP(r)&&!isV(r)?`<button class="btn s" data-a="toOwner" ${attrs(k,r)}>Pasar a propietario</button>`:''}${prom?`<button class="btn s" data-a="promote" ${attrs(k,r)}>${hasProp(r)?'Ver propiedad':'Pasar a Propiedades'}</button>`:''}</div>
+ <div class="row" style="margin:16px 0">${contactBtns(k,r)}${can(k,r)?`<button class="btn p s" data-a="log" ${attrs(k,r)}>Registrar</button><button class="btn s" data-a="edit" ${attrs(k,r)}>Editar</button>`:'<span class="mute small">Propiedad de un compañero: solo lectura.</span>'}${k==='viviendas'?`${can(k,r)?`<button class="btn s" data-a="fotos" ${attrs(k,r)}>Fotos</button>`:''}<button class="btn s" data-a="ficha" ${attrs(k,r)}>Ficha para clientes</button>${can(k,r)?`<button class="btn s" data-a="informe" ${attrs(k,r)}>Informe PDF</button>`:''}${isAdmin()?`<button class="btn s" data-a="dMail" ${attrs(k,r)}>Enviar documentación</button>`:''}${r.estado==='en-venta'?`<button class="btn s" data-a="weblinks" ${attrs(k,r)}>Enlaces web</button>`:''}`:''}${r[dateF[k][0]]?calBtns(k,r):''}${k==='leads'&&can(k,r)&&!isP(r)&&!isV(r)?`<button class="btn s" data-a="toOwner" ${attrs(k,r)}>Pasar a propietario</button>`:''}${prom?`<button class="btn s" data-a="promote" ${attrs(k,r)}>${hasProp(r)?'Ver propiedad':'Pasar a Propiedades'}</button>`:''}</div>
  <section class="card" ${can(k,r)?'':'hidden'}><h3>Por qué esta prioridad (${s.v}/100)</h3>${s.why.map(([n,t])=>`<div class="line"><span>${esc(t)}</span><b>${n>0?'+':''}${n}</b></div>`).join('')}<p class="small mute">Parte de 20 puntos. Ordena tu trabajo; no es una probabilidad de cierre.</p></section>
  ${r.notas?`<section class="card" style="margin-top:12px;white-space:pre-wrap">${esc(r.notas)}</section>`:''}<section class="card" style="margin-top:12px">${rows||'Sin más datos'}</section>
  ${ints.length?`<section class="card" style="margin-top:12px"><h3>Interesados</h3>${ints.map(l=>`<button class="line" data-a="open" ${attrs('leads',l)}><span>${esc(name('leads',l))}</span>${tag('leads',l)}</button>`).join('')}</section>`:''}
@@ -821,6 +824,12 @@ async function saveFotos(){
    Todo el equipo puede abrirla en pantalla. Solo administradores y gerente la cargan, descargan o borran.
    Cada archivo se guarda en trozos (Firestore admite 1 MB por documento). */
 const DOCT=[['cedula','Cédula de habitabilidad'],['cee','Certificado energético'],['dni','DNI'],['nota','Nota simple'],['actas','Actas de comunidad'],['ibi','IBI'],['basuras','Basuras'],['ite','ITE (inspección técnica del edificio)']];
+// Documentos elegidos en el formulario de la propiedad, pendientes de subir al guardar.
+let NEWDOCS={};
+function queueDocs(t,files){const ok=[],bad=[];for(const f of files){const pdf=f.type==='application/pdf'||/\.pdf$/i.test(f.name);if(f.size>DOCMAX||(!pdf&&!f.type.startsWith('image/')))bad.push(f.name);else ok.push(f)}
+ (NEWDOCS[t]??=[]).push(...ok);const el=document.querySelector(`[data-dql="${t}"]`);if(el)el.textContent=NEWDOCS[t].length?NEWDOCS[t].map(f=>f.name).join(', '):'Sin archivos nuevos';
+ if(bad.length)toast(`No se añadió: ${bad.join(', ')} (solo PDF o fotos de hasta 10 MB)`)}
+async function upQueued(p,q){const l=Object.entries(q).flatMap(([t,fs])=>fs.map(f=>[t,f]));let n=0;for(const [t,f] of l)if(await docUpload(p,t,f))n++;toast(n===l.length?`Documentación guardada (${n})`:`Documentación guardada: ${n} de ${l.length}. Revisa la conexión y vuelve a cargar las que faltan.`)}
 const DOCMAX=10*1024*1024,DOCCH=900000,docsDemo={},docsPartsDemo={};
 let DOCS={p:'',list:[]};
 async function docsLoad(p){if(DEMO)return [...(docsDemo[p]||[])];const s=await db.collection('documentos').where('propId','==',p).get();return s.docs.map(d=>({...d.data(),id:d.id}))}
@@ -843,7 +852,7 @@ async function docUpload(p,tipo,f){
   const meta={propId:p,tipo,nombre:String(f.name||'documento').slice(0,180),mime,size:Math.round(data.length*3/4),partes:parts.length,subidoPor:me.uid,subidoEn:Date.now()};
   if(DEMO){docsPartsDemo[id]=parts;(docsDemo[p]??=[]).push({...meta,id})}
   else{for(const [i,x] of parts.entries())await db.collection('docPartes').doc(id+'_'+i).set({docId:id,propId:p,i,data:x});await db.collection('documentos').doc(id).set(meta)}
-  toast('Documento cargado');docsFill(p);
+  toast('Documento cargado');docsFill(p);return true;
  }catch(e){console.error(e);toast('No se pudo cargar. Revisa tu conexión o que estén publicadas las reglas nuevas.')}
 }
 async function docBlob(d){
@@ -869,6 +878,52 @@ async function docDel(id){
   else{await db.collection('documentos').doc(id).delete();for(let i=0;i<(d.partes||0);i++)await db.collection('docPartes').doc(id+'_'+i).delete()}
   toast('Documento borrado');docsFill(d.propId)}catch(e){console.error(e);toast('No se pudo borrar')}
 }
+/* ---------- Enviar la documentación a un cliente interesado ----------
+   Un email no puede llevar adjuntos desde un enlace: se comparten los archivos (móvil y ordenador que lo permitan)
+   o se descarga un ZIP para adjuntarlo. El mensaje se revisa antes de enviarlo. Solo administradores y gerente. */
+const DOCCA={cedula:"Cèdula d'habitabilitat",cee:'Certificat energètic',dni:'DNI',nota:'Nota simple',actas:'Actes de comunitat',ibi:'IBI',basuras:'Escombraries',ite:'ITE (inspecció tècnica de l’edifici)'};
+let DM=null;
+const dmText=(l,docs,lang)=>{const nm=l?' '+first(l.nombre):'',p=name('viviendas',DM.v),tipos=[...new Set(docs.map(d=>d.tipo))].map(t=>'- '+(lang==='ca'?DOCCA[t]:DOCT.find(x=>x[0]===t)?.[1]||t)).join('\n');
+ return lang==='ca'?`Hola${nm}, sóc ${me.nombre}, de Casamares. T’envio la documentació de la propietat ${p}:\n${tipos}\n\nSi tens qualsevol dubte, quedo a la teva disposició.\n\nSalutacions,\n${me.nombre}`
+  :`Hola${nm}, soy ${me.nombre}, de Casamares. Te envío la documentación de la propiedad ${p}:\n${tipos}\n\nSi tienes cualquier duda, quedo a tu disposición.\n\nUn saludo,\n${me.nombre}`};
+async function docMail(v){
+ if(!isAdmin())return;modal('<div class="empty">Cargando documentación…</div>');let list;
+ try{list=DOCS.p===v.id?DOCS.list:await docsLoad(v.id)}catch(e){console.error(e);close();return toast('No se pudo cargar la documentación')}
+ if(!list.length){close();return toast('Esta propiedad aún no tiene documentación cargada')}
+ const ls=S.leads.filter(l=>!isV(l)&&!isP(l)&&(l.viviendaId===v.id||visDe(l,v).length)),l0=ls.find(l=>l.email)||null;
+ DM={v,list,ls};const ord=d=>DOCT.findIndex(t=>t[0]===d.tipo);list.sort((a,b)=>ord(a)-ord(b)||(a.subidoEn||0)-(b.subidoEn||0));
+ modal(`<h2>Enviar documentación</h2><p class="small mute">${esc(name('viviendas',v))}</p><div class="form" style="margin-top:14px">
+ <label class="w6">Cliente<select id="dmL"><option value="">Otro (escribe su email)</option>${ls.map(l=>`<option value="${esc(l.id)}" ${l===l0?'selected':''}>${esc(name('leads',l))}${l.email?'':' (sin email)'}</option>`).join('')}</select></label>
+ <label class="w6">Email<input type="email" id="dmE" value="${esc(l0?.email||'')}"></label>
+ <div class="w6"><b class="small">Documentos</b>${list.map((d,i)=>`<label class="chk" style="display:flex;margin-top:6px"><input type="checkbox" data-dm="${i}" ${d.tipo==='dni'?'':'checked'}> ${esc(DOCT.find(t=>t[0]===d.tipo)?.[1]||d.tipo)} · <span class="mute small" style="overflow-wrap:anywhere">${esc(d.nombre)}</span></label>`).join('')}
+ ${list.some(d=>d.tipo==='dni')?'<p class="small mute" style="margin:6px 0 0">El DNI tiene datos personales del propietario: márcalo solo si el propietario ha autorizado enviarlo.</p>':''}</div>
+ <label class="w6">Mensaje (revísalo antes de enviar)<textarea id="dmT" style="min-height:190px"></textarea></label></div>
+ <p class="small mute" id="dmMsg" role="status"></p>
+ <div class="foot"><button class="btn" data-a="close">Cancelar</button>${navigator.canShare?'<button class="btn" data-a="dmShare">Compartir con los archivos</button>':''}<button class="btn p" data-a="dmZip">Descargar ZIP y abrir email</button></div>`);
+ dmFill();
+}
+const dmSel=()=>[...document.querySelectorAll('[data-dm]')].filter(c=>c.checked).map(c=>DM.list[+c.dataset.dm]);
+// El mensaje se rehace al cambiar de cliente o de documentos, salvo que ya lo hayas editado a mano.
+function dmFill(){if(!DM||!$('dmT'))return;const t=$('dmT');if(DM.auto!==undefined&&t.value!==DM.auto)return;const l=DM.ls.find(x=>x.id===$('dmL').value)||null;t.value=DM.auto=dmText(l,dmSel(),l?.idioma==='ca'?'ca':'es')}
+const dmFiles=async docs=>{const out=[],used=new Set();for(const d of docs){const b=await docBlob(d),ext=d.mime==='application/pdf'?'.pdf':'.jpg';let n=(DOCT.find(t=>t[0]===d.tipo)?.[1]||d.tipo).replace(/[\\/:*?"<>|()]/g,'').trim()+' - '+String(d.nombre).replace(/\.[a-z0-9]+$/i,'').replace(/[\\/:*?"<>|]/g,'');while(used.has(n))n+='_';used.add(n);out.push(new File([b],n+ext,{type:d.mime}))}return out};
+let jszip=null;
+function loadZip(){return jszip??=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';s.crossOrigin='anonymous';s.onload=()=>ok(window.JSZip);s.onerror=()=>{jszip=null;no(Error('JSZip'))};document.head.append(s)})}
+function dmCheck(){const docs=dmSel(),t=$('dmT').value.trim();if(!docs.length){toast('Marca al menos un documento');return null}if(!t){toast('Escribe el mensaje');return null}return{docs,t,mail:$('dmE').value.trim(),l:DM.ls.find(x=>x.id===$('dmL').value)||null}}
+const dmSubject=l=>l?.idioma==='ca'?'Documentació de la propietat '+name('viviendas',DM.v):'Documentación de la propiedad '+name('viviendas',DM.v);
+async function dmShare(){const c=dmCheck();if(!c)return;$('dmMsg').textContent='Preparando los archivos…';
+ try{const files=await dmFiles(c.docs);if(!navigator.canShare({files})){$('dmMsg').textContent='Este dispositivo no permite compartir estos archivos. Usa «Descargar ZIP y abrir email».';return}
+  await navigator.share({files,title:dmSubject(c.l),text:c.t});dmDone(c)}catch(e){if(e.name!=='AbortError'){console.error(e);$('dmMsg').textContent='No se pudo compartir. Usa «Descargar ZIP y abrir email».'}else $('dmMsg').textContent=''}}
+async function dmZip(){const c=dmCheck();if(!c)return;$('dmMsg').textContent='Preparando el ZIP…';
+ try{const [Z,files]=await Promise.all([loadZip(),dmFiles(c.docs)]),z=new Z();files.forEach(f=>z.file(f.name,f));
+  const zb=await z.generateAsync({type:'blob'}),zn='documentacion-'+(norm(name('viviendas',DM.v)).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'propiedad')+'.zip';download(zn,zb,'application/zip');
+  $('dmMsg').textContent=`${zn} descargado. Adjúntalo en el email que se abre.`;
+  setTimeout(()=>{location.href=`mailto:${encodeURIComponent(c.mail).replace(/%40/g,'@')}?subject=${encodeURIComponent(dmSubject(c.l))}&body=${encodeURIComponent(c.t)}`;setTimeout(()=>dmDone(c),800)},400)}
+ catch(e){console.error(e);$('dmMsg').textContent='No se pudo preparar el ZIP. Revisa tu conexión.'}}
+// Tras enviarlo, se puede dejar anotado en la ficha del cliente.
+function dmDone(c){if(!c.l||!can('leads',c.l)){return}const n=[...new Set(c.docs.map(d=>DOCT.find(t=>t[0]===d.tipo)?.[1]||d.tipo))].join(', ');DM.done={l:c.l.id,n};
+ modal(`<h2>¿Enviaste la documentación a ${esc(name('leads',c.l))}?</h2><p class="small mute">Si dices que sí, queda anotado en su historial: ${esc(n)}.</p><div class="foot"><button class="btn" data-a="close">Todavía no</button><button class="btn p" data-a="dmSent">Sí, anotarlo</button></div>`)}
+async function dmSent(){const x=DM?.done,l=x&&get('leads',x.l);if(!l)return close();
+ if(await save('leads',l.id,{},{notasSeguimiento:{texto:`Documentación enviada de ${name('viviendas',DM.v)}: ${x.n}`,fecha:when(Date.now()),ts:Date.now(),tipo:'Email',viviendaId:DM.v.id}})){close();toast('Anotado en el historial del cliente')}}
 async function deleteDocs(p){if(!isAdmin()||DEMO)return;const s=await db.collection('documentos').where('propId','==',p).get();for(const x of s.docs){const n=x.data().partes||0;await x.ref.delete();for(let i=0;i<n;i++)await db.collection('docPartes').doc(x.id+'_'+i).delete()}}
 async function deleteFotos(id){if(DEMO){delete fotosDemo[id];return}const s=await db.collection('fotos').where('propId','==',id).get();for(const d of s.docs)await d.ref.delete()}
 
@@ -982,6 +1037,7 @@ document.addEventListener('click',async e=>{
  case'mails':{const m=L('leads').filter(x=>toca(x)&&x.email&&x.canal!=='whatsapp').map(x=>x.email);navigator.clipboard.writeText(m.join(', ')).then(()=>toast(`Copiados ${m.length} emails. Pégalos en CCO para que no se vean entre ellos.`),()=>toast('No se pudieron copiar'));break}
  case'match':waForm('leads',get('leads',b.dataset.l),'prop',b.dataset.p);break;
  case'evNew':evForm(null,b.dataset.d);break;case'evSave':evSave(b.dataset.e);break;case'evOpen':evOpen(b.dataset.e);break;case'evEdit':evForm(EV.find(x=>x.id===b.dataset.e));break;case'evDone':evDone(b.dataset.e);break;case'evDel':evDel(b.dataset.e);break;
+ case'dMail':docMail(r);break;case'dmShare':dmShare();break;case'dmZip':dmZip();break;case'dmSent':dmSent();break;
  case'dOpen':docOpen(b.dataset.d);break;case'dDown':docDown(b.dataset.d);break;case'dDel':docDel(b.dataset.d);break;case'dBack':{const v=get('viviendas',b.dataset.p);if(v)detail('viviendas',v);else close();break}
  case'mNo':{const l=get('leads',b.dataset.l),v=get('viviendas',b.dataset.p);if(!l||!v||!can('leads',l))break;if(!confirm(`¿Descartar el encaje de ${name('leads',l)} con ${name('viviendas',v)}? No se volverá a sugerir.`))break;
   if(await save('leads',l.id,{},{encajesNo:v.id})){b.closest('.mline')?.remove();toast('Encaje descartado')}break}
@@ -999,7 +1055,7 @@ document.addEventListener('click',async e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('article[data-a]'))e.target.click()});
 document.addEventListener('change',e=>{const t=e.target;
  if(t.dataset.st){const z=document.querySelector(`[data-sz="${t.dataset.st}"]`);if(z)z.hidden=t.value!=='cap'}
- if(t.matches('#frm [data-f=municipio],#frm [data-f=poblacionVenta]')){const s=document.querySelector('#frm [data-f=urbanizacion]');if(s){const c=s.value,o=urbOpts(t.value);if(c&&!o.some(([a])=>a===c))o.unshift([c,c]);s.innerHTML=o.map(([a,b])=>`<option value="${esc(a)}" ${a===c?'selected':''}>${esc(b)}</option>`).join('')}}if(t.id==='pf')addFotos(t.files);if(t.dataset.dup&&t.files?.[0]){const p=t.closest('#docs')?.dataset.p;if(p)docUpload(p,t.dataset.dup,t.files[0]);t.value=''}if(t.matches('[data-move]'))setEstado(t.dataset.k,t.dataset.id,t.value);if(t.dataset.uisel){ui[t.dataset.uisel]=t.value;draw()}if(t.id==='persona'){ui.persona=cfg.persona=t.value;saveCfg();draw()}if(t.dataset.rol){const u=team.find(x=>x.id===t.dataset.rol),n=t.value;if(!confirm(`${u.nombre} (${u.email}) pasará a: ${ROL[n]}. ¿Continuar?`)){t.value=u.rol;return}if(DEMO){u.rol=n;draw()}else db.collection('usuarios').doc(u.id).update({rol:n}).then(()=>toast('Acceso actualizado')).catch(x=>{console.error(x);t.value=u.rol;toast('No se pudo cambiar')})}if(t.id==='wt'||t.id==='wl')waFill()});
+ if(t.matches('#frm [data-f=municipio],#frm [data-f=poblacionVenta]')){const s=document.querySelector('#frm [data-f=urbanizacion]');if(s){const c=s.value,o=urbOpts(t.value);if(c&&!o.some(([a])=>a===c))o.unshift([c,c]);s.innerHTML=o.map(([a,b])=>`<option value="${esc(a)}" ${a===c?'selected':''}>${esc(b)}</option>`).join('')}}if(t.id==='pf')addFotos(t.files);if(t.id==='dmL'){const l=DM?.ls.find(x=>x.id===t.value);$('dmE').value=l?.email||'';dmFill()}if(t.dataset.dm)dmFill();if(t.dataset.dnew&&t.files?.length){queueDocs(t.dataset.dnew,[...t.files]);t.value=''}if(t.dataset.dup&&t.files?.[0]){const p=t.closest('#docs')?.dataset.p;if(p)docUpload(p,t.dataset.dup,t.files[0]);t.value=''}if(t.matches('[data-move]'))setEstado(t.dataset.k,t.dataset.id,t.value);if(t.dataset.uisel){ui[t.dataset.uisel]=t.value;draw()}if(t.id==='persona'){ui.persona=cfg.persona=t.value;saveCfg();draw()}if(t.dataset.rol){const u=team.find(x=>x.id===t.dataset.rol),n=t.value;if(!confirm(`${u.nombre} (${u.email}) pasará a: ${ROL[n]}. ¿Continuar?`)){t.value=u.rol;return}if(DEMO){u.rol=n;draw()}else db.collection('usuarios').doc(u.id).update({rol:n}).then(()=>toast('Acceso actualizado')).catch(x=>{console.error(x);t.value=u.rol;toast('No se pudo cambiar')})}if(t.id==='wt'||t.id==='wl')waFill()});
 let drag=null;document.addEventListener('dragstart',e=>{const c=e.target.closest?.('[draggable]');if(c)drag={...c.dataset}});
 document.addEventListener('dragover',e=>{const c=e.target.closest('[data-drop]');if(c&&drag){e.preventDefault();c.classList.add('over')}});
 document.addEventListener('dragleave',e=>e.target.closest?.('[data-drop]')?.classList.remove('over'));
