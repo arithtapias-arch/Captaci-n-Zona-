@@ -199,7 +199,10 @@ async function remove(k,id){if(DEMO){S[k]=S[k].filter(x=>x.id!==id);render();ret
 /* ---------- Ficha web pública (página de compradores) ----------
    Solo datos de anuncio de las propiedades en venta. Nunca dirección, propietario ni notas. */
 const WEBURL='https://arithtapias-arch.github.io/MetodoCasaMares/comprar.html';
-const WEBF=['alias','palabra','municipio','zona','tipo','precio','habitaciones','banos','m2','m2Parcela','portada'];
+const WEBF=['alias','palabra','municipio','zona','tipo','precio','habitaciones','banos','m2','m2Parcela','planta','portada'];
+// Ascensor y parking para la ficha web: se leen de "Características". Solo se marca "no" si lo dice expresamente.
+const extraWeb=(ex,si,no)=>no.test(ex)?'no':si.test(ex)?'si':'';
+const EXTRAS_WEB={ascensor:[/ascensor/i,/(sin|no tiene|no hay)\s+ascensor/i],parking:[/garaje|parking|aparcamiento|garatge/i,/(sin|no tiene|no hay)\s+(plaza de\s+)?(garaje|parking|aparcamiento)/i]};
 const palabraIG=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,30);
 const WEBMAX=10; // fotos públicas por propiedad (copias reducidas de las del CRM)
 async function syncWebFotos(id){
@@ -214,6 +217,7 @@ async function syncWeb(id,v,conFotos=false){
   if(v.estado==='en-venta'&&v.ownerUid&&v.compartida===true){
    const o={ownerUid:v.ownerUid,actualizado:Date.now()}; // el nombre del responsable no se publica
    for(const f of WEBF){const x=f==='precio'?precioV(v):v[f];if(f==='portada'){if(safeImg(x)&&x.length<60000)o.portada=x}else if(f==='palabra'){const p=palabraIG(x);if(p){o.palabra=p;const otra=S.viviendas.find(y=>y.id!==id&&y.estado==='en-venta'&&palabraIG(y.palabra)===p);if(otra)toast(`Ojo: "${p}" ya es la palabra de ${name('viviendas',otra)}`)}}else if(typeof x==='string'&&x.trim())o[f]=x.trim().slice(0,200);else if(typeof x==='number'&&isFinite(x))o[f]=String(x)}
+   for(const [k,[si,no]] of Object.entries(EXTRAS_WEB)){const x=extraWeb(String(v.extras||''),si,no);if(x)o[k]=x}
    if(conFotos)o.nfotos=String(await syncWebFotos(id));
    else{const prev=await ref.get();if(prev.exists&&prev.data().nfotos)o.nfotos=prev.data().nfotos}
    await ref.set(o);
@@ -226,7 +230,7 @@ async function webSyncAll(){
  busy=true;let n=0;for(const [i,v] of l.entries()){toast(`Actualizando fichas web: ${i+1} de ${l.length}…`);if(await syncWeb(v.id,v,true))n++}busy=false;toast(`Fichas web revisadas: ${n} de ${l.length}`);
 }
 function webLinks(r){
- const p=palabraIG(r.palabra),t=`${p?`Palabra para comentar: ${p}\n`:''}Quieres Visitarlo: ${WEBURL}?m=visita&p=${r.id}&o=ig\nNo encaja con mi búsqueda: ${WEBURL}?m=busqueda&p=${r.id}&o=ig`;
+ const p=palabraIG(r.palabra),t=`${p?`Palabra para comentar: ${p}\n`:''}Quieres Visitarlo: ${WEBURL}?m=visita&p=${r.id}&o=ig\nNo es lo que busco: ${WEBURL}?m=busqueda&p=${r.id}&o=ig`;
  navigator.clipboard.writeText(t).then(()=>toast('Enlaces copiados'),()=>prompt('Copia los enlaces:',t));
 }
 let raw={viviendas:[],viviendasPriv:[]};
