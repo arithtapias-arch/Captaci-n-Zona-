@@ -226,16 +226,19 @@ async function save(k,id,data,push={}){
  try{
   if(k!=='viviendas')await db.collection(k).doc(id).set(d,{merge:true});
   else{
-   if(r&&r.compartida!==true){toast('Primero prepara las propiedades en Metas → Equipo');return false}
    const owner=d.ownerUid??r?.ownerUid??'',[pub,priv]=split(d),b=db.batch();
-   if(!r||Object.keys(pub).length)b.set(db.collection(k).doc(id),{...pub,ownerUid:owner,compartida:true},{merge:true});
-   if(!r||Object.keys(priv).length||pub.ownerUid!==undefined)b.set(db.collection('viviendasPriv').doc(id),{...priv,ownerUid:owner},{merge:true});
+   // Propiedades antiguas: si la parte compartida aún tiene campos del CRM anterior, las reglas rechazan cualquier cambio.
+   // Al guardar se pasan a la parte privada y se borran de la compartida, sin perder nada.
+   const viejo=r?sobran(id):[],arregla=r&&(viejo.length>0||r.compartida!==true);
+   if(arregla){const o=raw.viviendas.find(x=>x.id===id)||{},p0=raw.viviendasPriv.find(x=>x.id===id)||{};for(const f of viejo){pub[f]=firebase.firestore.FieldValue.delete();if(f==='id')continue;const x=juntar(o[f],p0[f]);if(f in push)priv[f]=[...(Array.isArray(x)?x:[]),push[f]];else if(!(f in priv))priv[f]=x}}
+   if(!r||arregla||Object.keys(pub).length)b.set(db.collection(k).doc(id),{...pub,ownerUid:owner,compartida:true},{merge:true});
+   if(!r||arregla||Object.keys(priv).length||pub.ownerUid!==undefined)b.set(db.collection('viviendasPriv').doc(id),{...priv,ownerUid:owner},{merge:true});
    await b.commit();
    // Las fotos web se rehacen al crear la propiedad, al cambiar sus fotos o al ponerla en venta.
-   await syncWeb(id,{...r,...pub,ownerUid:owner,compartida:true},!r||'portada' in d||(r.estado!=='en-venta'&&pub.estado==='en-venta'));
+   for(const f of viejo)delete pub[f];await syncWeb(id,{...r,...pub,ownerUid:owner,compartida:true},!r||'portada' in d||(r.estado!=='en-venta'&&pub.estado==='en-venta'));
   }
   return true;
- }catch(e){console.error(e);syncErr='No se pudo guardar';nav();toast('No se pudo guardar. Revisa tu conexión o tus permisos.');return false}
+ }catch(e){console.error(e);syncErr='No se pudo guardar';nav();toast(e.code==='permission-denied'?`Firebase no ha permitido el cambio. Tu perfil es ${ROL[me.rol]||me.rol}; avisa de esto con el nombre de la ficha.`:'No se pudo guardar. Revisa tu conexión.');return false}
 }
 async function remove(k,id){if(DEMO){S[k]=S[k].filter(x=>x.id!==id);render();return true}
  try{if(k==='viviendas'){await deleteFotos(id);await deleteDocs(id).catch(e=>console.warn('Documentos',e))}const b=db.batch();b.delete(db.collection(k).doc(id));if(k==='viviendas'&&raw.viviendasPriv.some(x=>x.id===id))b.delete(db.collection('viviendasPriv').doc(id));if(k==='viviendas'){b.delete(db.collection('web').doc(id));for(let i=0;i<WEBMAX;i++)b.delete(db.collection('webFotos').doc(id+'_'+i))}await b.commit();return true}catch(e){console.error(e);toast('No se pudo eliminar.');return false}}
@@ -279,12 +282,17 @@ function webLinks(r){
  navigator.clipboard.writeText(t).then(()=>toast('Enlaces copiados'),()=>prompt('Copia los enlaces:',t));
 }
 let raw={viviendas:[],viviendasPriv:[]};
+// Campos que no deberían estar en la parte compartida de una propiedad (_id: el documento guarda su propio campo «id»).
+const sobran=id=>{const o=raw.viviendas.find(x=>x.id===id);return o?Object.keys(o).filter(f=>f!=='id'&&f!=='_id'&&!PUB.includes(f)).concat(o._id?['id']:[]):[]};
+// Si un dato está en las dos partes: los historiales se unen; en lo demás manda la parte privada, que es la más reciente.
+const juntar=(a,b)=>Array.isArray(a)&&Array.isArray(b)?[...new Map([...a,...b].map(x=>[JSON.stringify(x),x])).values()]:b===undefined?a:b;
+const conPriv=(v,p)=>{const x={...v};for(const f in p||{})if(f!=='id'&&f!=='_id'&&!PUB.includes(f))x[f]=juntar(v[f],p[f]);delete x._id;return x};
 function start(){
  stop();for(const k of ['fichas','leads','viviendas','viviendasPriv']){
   let q=db.collection(k);if(!isAdmin())q=k==='viviendas'?q.where('compartida','==',true):q.where('ownerUid','==',me.uid);
   unsubs.push(q.onSnapshot({includeMetadataChanges:true},s=>{
-   const rows=s.docs.map(d=>({...d.data(),id:d.id})),sort=a=>a.sort((x,y)=>(y.createdAt||0)-(x.createdAt||0));
-   if(raw[k]){raw[k]=rows;const pv=new Map(raw.viviendasPriv.map(x=>[x.id,x]));S.viviendas=sort(raw.viviendas.map(v=>({...pv.get(v.id),...v})))}else S[k]=sort(rows);
+   const rows=s.docs.map(d=>{const x=d.data();return{...x,id:d.id,...(k==='viviendas'&&'id' in x?{_id:1}:{})}}),sort=a=>a.sort((x,y)=>(y.createdAt||0)-(x.createdAt||0));
+   if(raw[k]){raw[k]=rows;const pv=new Map(raw.viviendasPriv.map(x=>[x.id,x]));S.viviendas=sort(raw.viviendas.map(v=>conPriv(v,pv.get(v.id))))}else S[k]=sort(rows);
    loaded[k]=true;pending[k]=s.metadata.hasPendingWrites||s.metadata.fromCache;syncErr='';render();
   },e=>{console.error(e);syncErr='Error al leer '+k;nav();toast('No se pudieron leer los datos. Vuelve a entrar.')}));
  }
@@ -383,8 +391,9 @@ function matches(){
  const out=[];for(const v of S.viviendas.filter(v=>v.estado==='en-venta')){const pr=money(precioV(v));if(!pr)continue;
   for(const l of L('leads')){if(isV(l)||!isOpen('leads',l)||intOf(l,v.id)||(l.encajesNo||[]).includes(v.id))continue;const b=money(l.presupuesto);if(!b||pr.max>b.max*1.05)continue;
    const why=[pr.max<=b.max?'Dentro del presupuesto':'Hasta un 5 % por encima'];let s=40;
-   if(l.zonasInteres){const z=norm(l.zonasInteres).split(/[,;/]+/).map(x=>x.trim()).filter(Boolean),loc=norm([v.municipio,v.direccion,v.alias].join(' '));if(!z.some(x=>loc.includes(x)))continue;why.push('Zona que busca');s+=30}
+   if(l.zonasInteres){const z=norm(l.zonasInteres).split(/[,;/]+/).map(x=>x.trim()).filter(Boolean),loc=norm([v.municipio,v.urbanizacion,v.direccion,v.alias].join(' '));if(!z.some(x=>loc.includes(x)))continue;why.push('Zona que busca');s+=30}
    if(+l.habMin&&+v.habitaciones){if(+v.habitaciones<+l.habMin)continue;why.push(v.habitaciones+' habitaciones');s+=10}
+   if(v.tipo==='Parking'&&l.tipoBuscado!=='Parking')continue; // una plaza solo encaja con quien busca plaza
    if(l.tipoBuscado&&v.tipo){if(l.tipoBuscado!==v.tipo)continue;why.push(v.tipo);s+=10}
    if(pr.max<b.max*.6)s-=15;if(s<50&&!l.interesMasViviendas)continue;
    out.push({v,l,s:s+score('leads',l).v/5,why})}}
@@ -465,7 +474,9 @@ const inZ=(k,r,zs)=>recZ(k,r).some(x=>zs.some(z=>zHit(x,z)));
 function hoyTabs(){const z=myZ();if(!z.length)return [['','Todo']];const ms=[...new Set(z.map(x=>x.split('|')[0]))];return [['mis','Mis zonas'],...(ms.length>1?ms.map(m=>['m:'+m,m]):[]),['','Todo']]}
 function zf(x){const z=ui.zona;if(!z)return true;const rz=recZ(x.k,x.r);if(z==='mis')return !rz.length||rz.some(a=>myZ().some(q=>zHit(a,q)));return rz.some(a=>myZ().filter(q=>q.split('|')[0]===z.slice(2)).some(q=>zHit(a,q)))}
 // Filtro de zona en Captación y Propiedades.
-const zfOpts=()=>[['','Todas las zonas'],...(myZ().length?[['mis','Mis zonas']]:[]),...zl().flatMap(z=>[[z.m,z.m],...z.u.map(u=>[zKey(z.m,u),'  · '+u])])],zfOk=(k,r)=>!ui.fz||inZ(k,r,ui.fz==='mis'?myZ():[ui.fz]);
+// Municipios escritos con «Otra» que no están en la lista del equipo: también se pueden filtrar.
+const munsFuera=()=>{const o=new Map();for(const k of ['fichas','viviendas'])S[k].forEach(r=>{const m=mu(r.municipio).m;if(m&&!MUNS().some(x=>norm(x)===norm(m)))o.set(norm(m),m)});return[...o.values()].sort((a,b)=>a.localeCompare(b,'es'))};
+const zfOpts=()=>[['','Todas las zonas'],...(myZ().length?[['mis','Mis zonas']]:[]),...zl().flatMap(z=>[[z.m,z.m],...z.u.map(u=>[zKey(z.m,u),'  · '+u])]),...munsFuera().map(m=>[m,m])],zfOk=(k,r)=>!ui.fz||inZ(k,r,ui.fz==='mis'?myZ():[ui.fz]);
 // Captación: solo las zonas asignadas (un municipio entero muestra también sus urbanizaciones). Sin zonas, la lista completa.
 const zfMine=()=>{const z=myZ();if(!z.length)return zfOpts();return [['','Todas las zonas'],['mis','Mis zonas'],...z.flatMap(q=>q.includes('|')?[[q,zName(q)]]:[[q,q],...URBS(q).map(u=>[zKey(q,u),'  · '+u])])]};
 function zonasForm(id){const t=id===me.uid?me:team.find(x=>x.id===id);if(!t)return;const cur=new Set(t.zonas||[]);
@@ -641,7 +652,7 @@ async function migrar(){
  const todo=S.viviendas.filter(v=>v.compartida!==true);if(!todo.length||busy||!confirm(`Se prepararán ${plural(todo.length,'propiedad','propiedades')}. ¿Ya guardaste una copia?`))return;busy=true;
  try{if(DEMO)todo.forEach(v=>v.compartida=true);else for(let i=0;i<todo.length;i+=200){const b=db.batch();for(const v of todo.slice(i,i+200)){
   // Se parte del documento original, no de la mezcla con lo privado.
-  const [,priv]=split(raw.viviendas.find(x=>x.id===v.id)),del={};for(const f in priv)del[f]=firebase.firestore.FieldValue.delete();
+  const {_id,...o}=raw.viviendas.find(x=>x.id===v.id),[,priv]=split(o),del={};for(const f in priv)del[f]=firebase.firestore.FieldValue.delete();if(_id)del.id=firebase.firestore.FieldValue.delete();const p0=raw.viviendasPriv.find(x=>x.id===v.id)||{};for(const f in priv)priv[f]=juntar(priv[f],p0[f]);
   b.set(db.collection('viviendasPriv').doc(v.id),{...priv,ownerUid:v.ownerUid||''},{merge:true});b.update(db.collection('viviendas').doc(v.id),{...del,ownerUid:v.ownerUid||'',compartida:true});}await b.commit()}
   toast('Propiedades preparadas')}catch(e){console.error(e);toast('No se completó. Puedes volver a intentarlo.')}
  busy=false;render();
@@ -655,7 +666,7 @@ function vSearch(q){const out=[],d=q.replace(/\D/g,'');for(const k in S)S[k].for
 /* ---------- Diálogos ---------- */
 const dlg=$('dlg');function modal(h){$('dlgb').innerHTML=h;if(!dlg.open)dlg.showModal();dlg.scrollTop=0}
 const close=()=>dlg.close();let tt;function toast(m){$('toast').textContent=m;$('toast').classList.add('on');clearTimeout(tt);tt=setTimeout(()=>$('toast').classList.remove('on'),3200)}
-const MOT=['Vender para comprar','Herencia','Cambio de ciudad','Separación','Necesita liquidez','Otro'],PLZ=['Ahora','1-3 meses','3-6 meses','Más de 6 meses'],TIP=['Piso','Casa/Chalet','Ático','Dúplex','Local','Terreno','Otro'],MUN=['Barcelona - La Sagrera','Barcelona - Sant Andreu','Barcelona - Nou Barris','Barcelona - Sant Martí','Abrera','Martorell','Esparreguera','Sant Esteve Sesrovires','Igualada'];
+const MOT=['Vender para comprar','Herencia','Cambio de ciudad','Separación','Necesita liquidez','Otro'],PLZ=['Ahora','1-3 meses','3-6 meses','Más de 6 meses'],TIP=['Piso','Casa/Chalet','Ático','Dúplex','Local','Terreno','Parking','Otro'],MUN=['Barcelona - La Sagrera','Barcelona - Sant Andreu','Barcelona - Nou Barris','Barcelona - Sant Martí','Abrera','Martorell','Esparreguera','Sant Esteve Sesrovires','Igualada'];
 const O=x=>['',...x].map(v=>[v,v||'-']),ST=k=>Object.entries(E[k]).map(([a,b])=>[a,b[0]]),Z=O(['1','2','3','4']);
 // [campo, etiqueta, tipo, opciones, clase]
 const FORM={
@@ -670,12 +681,19 @@ const FORM={
 FORM.noticia=[['estado','Estado','select',()=>ST('fichas'),'w6'],['municipio','Municipio','select',()=>munOpts()],['urbanizacion','Urbanización','select',x=>urbOpts(x.municipio)],['calle','Dirección (calle) *','text',0,'w6'],['numero','Nº finca','text',0,'w2'],['piso','Piso','text',0,'w2'],['puerta','Puerta','text',0,'w2'],['notas','Nota: de qué se trata *','area',0,'w6'],['nombre','Nombre (opcional)'],['telefono','Teléfono (opcional)','tel'],['recordatorio','Revisar el día','date',0,'w3'],['recordatorioHora','Hora','time',0,'w3'],['noticia','Es una noticia','check',0,'w6']];
 const REQ={fichas:'calle',leads:'nombre',viviendas:'direccion'},TI={fichas:'puerta',leads:'cliente',viviendas:'propiedad'};
 let ed=null;
+// Zona que no está en la lista: se elige «Otra» y se escribe. Si ya existe con otra grafía, se usa la de la lista.
+const OTRA='__otra',ZF=['municipio','poblacionVenta','urbanizacion'],OTRAOP=`<option value="${OTRA}">Otra (escribir cuál)…</option>`;
+const otraInp=f=>`<input data-otra="${f}" maxlength="80" hidden style="margin-top:6px" aria-label="Escribe cuál" placeholder="${f==='urbanizacion'?'Escribe la urbanización o el barrio':'Escribe el municipio o la localidad'}">`;
+function otraShow(s){const i=document.querySelector(`#frm [data-otra=${s.dataset.f}]`);if(!i)return;i.hidden=s.value!==OTRA;if(!i.hidden)i.focus()}
+// Devuelve false si falta escribir alguna.
+function otraVals(val){for(const f of ZF)if(val[f]===OTRA){const i=document.querySelector(`#frm [data-otra=${f}]`),x=i.value.trim().replace(/\s+/g,' ');if(!x){i.focus();toast(f==='urbanizacion'?'Escribe la urbanización o el barrio':'Escribe el municipio o la localidad');return false}
+  val[f]=(f==='urbanizacion'?URBS(val.municipio??val.poblacionVenta??''):MUNS()).find(y=>norm(y)===norm(x))||x}return true}
 function form(k,r,preset={}){
  const x={...(k==='leads'?{tipoLead:'comprador',idioma:'es'}:{}),...(r||{estado:Object.keys(E[k])[0],ownerUid:me.uid,...preset})};ed={k,id:r?.id||'',orig:{}};
  {const mk=k==='leads'?'poblacionVenta':'municipio';if(x[mk]&&!x.urbanizacion&&String(x[mk]).includes(' - ')){const z=mu(x[mk]);x[mk]=z.m;x.urbanizacion=z.u}}
  const inp=([f,l,t='text',o,c=''])=>{if(f==='#')return `<h3>${l}</h3>`;let v=x[f]??'';ed.orig[f]=t==='check'?!!v:String(v);
   if(t==='check')return `<label class="chk ${c}"><input type="checkbox" data-f="${f}" ${v?'checked':''}> ${l}</label>`;
-  let i;if(t==='select'){const op=o(x);if(!op.some(([a])=>a===String(v)))op.unshift([String(v),String(v)||'-']);i=`<select data-f="${f}">${op.map(([a,b])=>`<option value="${esc(a)}" ${a===String(v)?'selected':''}>${esc(b)}</option>`).join('')}</select>`}
+  let i;if(t==='select'){const op=o(x);if(!op.some(([a])=>a===String(v)))op.unshift([String(v),String(v)||'-']);i=`<select data-f="${f}">${op.map(([a,b])=>`<option value="${esc(a)}" ${a===String(v)?'selected':''}>${esc(b)}</option>`).join('')}${ZF.includes(f)?OTRAOP:''}</select>${ZF.includes(f)?otraInp(f):''}`}
   else if(t==='area')i=`<textarea data-f="${f}">${esc(v)}</textarea>`;else if(t==='list')i=`<input data-f="${f}" list="dl-${f}" value="${esc(v)}"><datalist id="dl-${f}">${o.map(m=>`<option value="${esc(m)}">`).join('')}</datalist>`;
   else i=`<input type="${t}" data-f="${f}" value="${esc(v)}" ${t==='number'?'min="0"':''}>`;return `<label class="${c}">${l}${i}</label>`};
  const nt=k==='fichas'&&!!x.noticia;ed.noticia=nt;NEWDOCS={};
@@ -686,6 +704,7 @@ function form(k,r,preset={}){
 let busy=false;
 async function saveForm(next){
  if(busy)return;const {k,id,orig}=ed,val={};document.querySelectorAll('#frm [data-f]').forEach(i=>val[i.dataset.f]=i.type==='checkbox'?i.checked:i.value.trim());
+ if(!otraVals(val))return;
  if(!val[REQ[k]]){document.querySelector(`#frm [data-f=${REQ[k]}]`).focus();toast('Completa el campo obligatorio');return}
  if(ed.noticia&&val.noticia&&!val.notas){document.querySelector('#frm [data-f=notas]').focus();toast('Escribe una nota para saber de qué se trata');return}
  if(k==='viviendas'){for(const f of ['precio','precioActual'])if(f in val)val[f]=fmtPrecio(val[f])}
@@ -782,7 +801,7 @@ function ics(k,r){if(!r[dateF[k][0]])return;const c=calData(k,r),e=s=>String(s||
 async function promote(k,r){
  // Si la propiedad se borró, se vuelve a crear.
  if(hasProp(r))return detail('viviendas',get('viviendas',r.promovidoA));
- if(busy)return;busy=true;const id=uid('viviendas'),data={alias:'',direccion:k==='fichas'?addr(r):r.inmuebleVenta||'Por completar',municipio:r.municipio||r.poblacionVenta||'',zona:r.zona||'',ownerUid:r.ownerUid||me.uid,ownerNombre:r.ownerUid?ownerName(r):me.nombre,propietarioNombre:name('leads',r)||'',propietarioTelefono:r.telefono||'',notas:r.notas||'',estado:'en-venta',captadoEn:r.captadoEn||r.cerradoEn||iso(),fecha:new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'2-digit',year:'numeric'}),fechaISO:iso(),createdAt:Date.now()};
+ if(busy)return;busy=true;const id=uid('viviendas'),data={alias:'',direccion:k==='fichas'?addr(r):r.inmuebleVenta||'Por completar',municipio:r.municipio||r.poblacionVenta||'',urbanizacion:r.urbanizacion||'',zona:r.zona||'',ownerUid:r.ownerUid||me.uid,ownerNombre:r.ownerUid?ownerName(r):me.nombre,propietarioNombre:name('leads',r)||'',propietarioTelefono:r.telefono||'',notas:r.notas||'',estado:'en-venta',captadoEn:r.captadoEn||r.cerradoEn||iso(),fecha:new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'2-digit',year:'numeric'}),fechaISO:iso(),createdAt:Date.now()};
  const ok=await save('viviendas',id,data)&&await save(k,r.id,{promovidoA:id});busy=false;if(ok)form('viviendas',{id,...data});return ok;
 }
 function restore(){const i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=async()=>{try{const j=JSON.parse(await i.files[0].text()),src=Array.isArray(j)?{fichas:j}:j,todo=[];for(const k in S)for(const r of src[k]||[])if(r&&r.id&&!get(k,r.id))todo.push([k,r]);
@@ -797,7 +816,7 @@ function parseAd(t,url){
   if(v<10000||/bajad|rebaj|baixat|hipoteca|entrada|ahorr|antes/.test(before))continue;o.precio=euro(v);break}
  const ti=t.split('\n').map(x=>x.trim()).find(x=>/\b(en venta|en venda|en alquiler|en lloguer)\b/i.test(x)&&x.length<140)||'';
  const tt=norm(ti||flat.slice(0,250));
- o.tipo=/duplex/.test(tt)?'Dúplex':/atic/.test(tt)?'Ático':/casa|chalet|xalet|adosad|pareado|torre\b/.test(tt)?'Casa/Chalet':/terreno|terreny|parcela en/.test(tt)?'Terreno':/\blocal\b/.test(tt)?'Local':/\bpiso\b|\bpis\b|apartament/.test(tt)?'Piso':'';
+ o.tipo=/^(?:(?:venta|alquiler) de )?(?:una? )?(?:plaza|placa|garaje|garatge|parking|aparcamiento|aparcament)\b/.test(tt)?'Parking':/duplex/.test(tt)?'Dúplex':/atic/.test(tt)?'Ático':/casa|chalet|xalet|adosad|pareado|torre\b/.test(tt)?'Casa/Chalet':/terreno|terreny|parcela en/.test(tt)?'Terreno':/\blocal\b/.test(tt)?'Local':/\bpiso\b|\bpis\b|apartament/.test(tt)?'Piso':'';
  if(/alquiler|lloguer/.test(tt))o.estado='alquiler';
  o.habitaciones=pick(/(\d+)\s*(?:hab(?:itaci\S*|\.|s\b)?|dormitori\S*)(?![a-z])/i)||'';
  o.banos=pick(/(\d+)\s*(?:baños?|banys?)(?![a-z])/i)||'';
@@ -985,7 +1004,7 @@ function sendProp(v){const ls=L('leads').filter(l=>!isV(l)&&!isP(l)&&isOpen('lea
 /* ---------- Ficha para clientes: solo datos compartibles ---------- */
 let K=null;
 function fichaForm(r){K={id:r.id,blob:null};modal(`<h2>Ficha para clientes</h2><p class="small mute">No incluye propietario, notas privadas, historial ni enlace del anuncio. Revisa que la descripción no contenga datos privados.</p><div class="form" style="margin-top:14px"><label class="chk w6"><input type="checkbox" id="kd"> Mostrar la dirección exacta</label><label class="w6">Descripción<textarea id="kt" style="min-height:130px">${esc(r.descripcion||'')}</textarea></label><label class="w3">Tu teléfono<input type="tel" id="kp" value="${esc(cfg.telefono||'')}"></label><label class="w3">Firma (opcional)<input id="kf" value="${esc(cfg.firma||'')}"></label></div><p id="kmsg" class="small mute" role="status"></p><div class="foot"><button class="btn" data-a="close">Cerrar</button><button class="btn" data-a="kshare" id="kshare" hidden>Compartir</button><button class="btn" data-a="khtml">Interactiva</button><button class="btn p" data-a="kpdf">PDF</button></div>`)}
-function fichaData(){const r=get('viviendas',K.id),muni=(r.municipio||'').replace('Barcelona - ','');return{titulo:(r.tipo||'Propiedad')+(muni?' en '+muni:''),dir:$('kd').checked?[r.direccion,r.municipio].filter(Boolean).join(', '):r.municipio||'',precio:precioV(r),desc:$('kt').value.trim(),
+function fichaData(){const r=get('viviendas',K.id),z=mu(r.municipio,r.urbanizacion),muni=z.m==='Barcelona'&&z.u?z.u:z.m;return{titulo:(r.tipo||'Propiedad')+(muni?' en '+muni:''),dir:[$('kd').checked&&r.direccion,z.u,z.m].filter(Boolean).join(', '),precio:precioV(r),desc:$('kt').value.trim(),
  specs:[[r.m2,'m²'],[r.habitaciones,'hab.'],[r.banos,+r.banos===1?'baño':'baños'],[r.m2Parcela,'m² parcela']].filter(x=>x[0]).map(x=>x.join(' ')).concat(r.planta?['Planta '+r.planta]:[],parkTxt(r)||[]),extras:(r.extras||'').split(',').map(x=>x.trim()).filter(Boolean),cert:r.certificado||'',tel:$('kp').value.trim(),firma:$('kf').value.trim(),yo:me.nombre}}
 const fileName=(d,e)=>norm(d.titulo).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+'.'+e;
 async function makeFicha(tipo){
@@ -1229,7 +1248,7 @@ document.addEventListener('click',async e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('article[data-a]'))e.target.click()});
 document.addEventListener('change',e=>{const t=e.target;
  if(t.dataset.st){const z=document.querySelector(`[data-sz="${t.dataset.st}"]`);if(z)z.hidden=t.value!=='cap'}
- if(t.matches('#frm [data-f=municipio],#frm [data-f=poblacionVenta]')){const s=document.querySelector('#frm [data-f=urbanizacion]');if(s){const c=s.value,o=urbOpts(t.value);if(c&&!o.some(([a])=>a===c))o.unshift([c,c]);s.innerHTML=o.map(([a,b])=>`<option value="${esc(a)}" ${a===c?'selected':''}>${esc(b)}</option>`).join('')}}if(t.id==='pf')addFotos(t.files);if((t.id==='hjV'||t.id==='hjL')&&HJ)hjPick(t);if(t.id==='dmL'){const l=DM?.ls.find(x=>x.id===t.value);$('dmE').value=l?.email||'';dmFill()}if(t.dataset.dm)dmFill();if(t.dataset.dnew&&t.files?.length){queueDocs(t.dataset.dnew,[...t.files]);t.value=''}if(t.dataset.dup&&t.files?.[0]){const p=t.closest('#docs')?.dataset.p;if(p)docUpload(p,t.dataset.dup,t.files[0]);t.value=''}if(t.matches('[data-move]'))setEstado(t.dataset.k,t.dataset.id,t.value);if(t.dataset.uisel){ui[t.dataset.uisel]=t.value;draw()}if(t.id==='persona'){ui.persona=cfg.persona=t.value;saveCfg();draw()}if(t.dataset.rol){const u=team.find(x=>x.id===t.dataset.rol),n=t.value;if(!confirm(`${u.nombre} (${u.email}) pasará a: ${ROL[n]}. ¿Continuar?`)){t.value=u.rol;return}if(DEMO){u.rol=n;draw()}else db.collection('usuarios').doc(u.id).update({rol:n}).then(()=>toast('Acceso actualizado')).catch(x=>{console.error(x);t.value=u.rol;toast('No se pudo cambiar')})}if(t.id==='wt'||t.id==='wl')waFill()});
+ if(t.matches('#frm [data-f=municipio],#frm [data-f=poblacionVenta]')){const s=document.querySelector('#frm [data-f=urbanizacion]');if(s){const c=s.value,o=urbOpts(t.value);if(c&&c!==OTRA&&!o.some(([a])=>a===c))o.unshift([c,c]);s.innerHTML=o.map(([a,b])=>`<option value="${esc(a)}" ${a===c?'selected':''}>${esc(b)}</option>`).join('')+OTRAOP;if(c===OTRA)s.value=OTRA;otraShow(s)}}if(t.matches('#frm select[data-f]')&&ZF.includes(t.dataset.f))otraShow(t);if(t.id==='pf')addFotos(t.files);if((t.id==='hjV'||t.id==='hjL')&&HJ)hjPick(t);if(t.id==='dmL'){const l=DM?.ls.find(x=>x.id===t.value);$('dmE').value=l?.email||'';dmFill()}if(t.dataset.dm)dmFill();if(t.dataset.dnew&&t.files?.length){queueDocs(t.dataset.dnew,[...t.files]);t.value=''}if(t.dataset.dup&&t.files?.[0]){const p=t.closest('#docs')?.dataset.p;if(p)docUpload(p,t.dataset.dup,t.files[0]);t.value=''}if(t.matches('[data-move]'))setEstado(t.dataset.k,t.dataset.id,t.value);if(t.dataset.uisel){ui[t.dataset.uisel]=t.value;draw()}if(t.id==='persona'){ui.persona=cfg.persona=t.value;saveCfg();draw()}if(t.dataset.rol){const u=team.find(x=>x.id===t.dataset.rol),n=t.value;if(!confirm(`${u.nombre} (${u.email}) pasará a: ${ROL[n]}. ¿Continuar?`)){t.value=u.rol;return}if(DEMO){u.rol=n;draw()}else db.collection('usuarios').doc(u.id).update({rol:n}).then(()=>toast('Acceso actualizado')).catch(x=>{console.error(x);t.value=u.rol;toast('No se pudo cambiar')})}if(t.id==='wt'||t.id==='wl')waFill()});
 let drag=null;document.addEventListener('dragstart',e=>{const c=e.target.closest?.('[draggable]');if(c)drag={...c.dataset}});
 document.addEventListener('dragover',e=>{const c=e.target.closest('[data-drop]');if(c&&drag){e.preventDefault();c.classList.add('over')}});
 document.addEventListener('dragleave',e=>e.target.closest?.('[data-drop]')?.classList.remove('over'));
