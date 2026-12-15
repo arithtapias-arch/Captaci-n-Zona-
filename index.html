@@ -1054,18 +1054,29 @@ function hojaForm(l,v){
 function hojaStep1(){
  const deL=HJ.de[0]==='leads',vs=S.viviendas.filter(v=>isOpen('viviendas',v)||!v.estado||v.id===HJ.v),op=(a,k,s)=>'<option value="">Elige…</option>'+a.map(r=>`<option value="${esc(r.id)}" ${r.id===s?'selected':''}>${esc(name(k,r))}</option>`).join('');
  modal(`<h2>Hoja de visita</h2><p class="small mute">Paso 1 de 2. Revisa los datos: es lo que firmará el cliente.</p><div class="form" id="hjf" style="margin-top:14px">
- ${deL?`<label class="w6">Propiedad visitada *<select id="hjV">${op(vs,'viviendas',HJ.v)}</select></label>`:`<div class="w6"><label>Cliente *<input id="hjQ" autocomplete="off" placeholder="Escribe el nombre o el teléfono" value="${esc(HJ.l&&get('leads',HJ.l)?name('leads',get('leads',HJ.l)):'')}"></label><div id="hjS" role="status"></div></div>`}
+ ${deL?`<label class="w6">Propiedad visitada *<select id="hjV">${op(vs,'viviendas',HJ.v)}</select></label>`:HJ.alta?`<div class="w6"><div class="between"><b>Cliente nuevo</b><button type="button" class="btn s" data-a="hjOld">Buscar uno que ya existe</button></div><p class="small mute" style="margin:4px 0 0">Rellena sus datos aquí abajo. Se guardará en Clientes al continuar a la firma.</p></div>`:`<div class="w6"><label>Cliente *<input id="hjQ" autocomplete="off" placeholder="Escribe el nombre o el teléfono" value="${esc(HJ.l&&get('leads',HJ.l)?name('leads',get('leads',HJ.l)):'')}"></label><div id="hjS" role="status"></div></div>`}
  ${HJF.map(([f,l,t,c])=>`<label class="${c}">${l}<input type="${t}" data-hj="${f}" maxlength="160" value="${esc(HJ.d[f]||'')}"></label>`).join('')}</div>
  <p class="small mute">El documento de identidad solo se guarda dentro del PDF firmado.</p><div class="foot"><button class="btn" data-a="hjExit">Cancelar</button><button class="btn p" data-a="hjNext">Continuar a la firma</button></div>`);
 }
 // Buscador de clientes: por nombre, apellidos o teléfono, sin importar tildes ni mayúsculas.
 const hjCs=q=>{const ws=norm(q).split(/\s+/).filter(Boolean),d=q.replace(/\D/g,''),nm=l=>norm(name('leads',l));return S.leads.filter(l=>can('leads',l)&&!isV(l)&&!isP(l)&&isOpen('leads',l)&&(ws.every(w=>nm(l).includes(w))||(d.length>=3&&String(l.telefono||'').replace(/\D/g,'').includes(d)))).sort((a,b)=>(ws.length?nm(b).startsWith(ws[0])-nm(a).startsWith(ws[0]):0)||nm(a).localeCompare(nm(b),'es'))};
-function hjSug(){const q=$('hjQ').value.trim(),l=hjCs(q);$('hjS').innerHTML=l.slice(0,6).map(x=>`<button type="button" class="line" data-a="hjCli" data-l="${esc(x.id)}"><span style="text-align:left">${esc(name('leads',x))}<br><span class="small mute">${esc([x.telefono,vName(x.viviendaId)].filter(Boolean).join(' · '))}</span></span></button>`).join('')+(l.length>6?`<p class="small mute">Hay ${l.length-6} más. Sigue escribiendo para encontrarlo.</p>`:l.length?'':'<p class="small mute">Ningún cliente activo coincide. Si es nuevo, créalo primero en Clientes.</p>')}
+function hjSug(){const q=$('hjQ').value.trim(),l=hjCs(q);$('hjS').innerHTML=l.slice(0,6).map(x=>`<button type="button" class="line" data-a="hjCli" data-l="${esc(x.id)}"><span style="text-align:left">${esc(name('leads',x))}<br><span class="small mute">${esc([x.telefono,vName(x.viviendaId)].filter(Boolean).join(' · '))}</span></span></button>`).join('')+(l.length>6?`<p class="small mute">Hay ${l.length-6} más. Sigue escribiendo para encontrarlo.</p>`:l.length?'':`<p class="small mute">${q?'Ningún cliente activo coincide.':'Aún no tienes clientes compradores activos.'}</p>`)+`<button type="button" class="btn s" style="margin-top:8px" data-a="hjNew">+ Cliente nuevo${q&&!/^[\d\s+]+$/.test(q)?`: ${esc(q)}`:''}</button>`}
+// Cliente nuevo: se rellenan sus datos en la propia hoja y se crea al continuar a la firma.
+function hjNew(){const q=$('hjQ').value.trim(),num=/^[\d\s+]+$/.test(q);hjRead();HJ.l='';HJ.alta=true;Object.assign(HJ.d,{cliente:num?'':q,tel:num?q:'',email:'',dni:''});hojaStep1();document.querySelector(`[data-hj=${HJ.d.cliente?'dni':'cliente'}]`).focus()}
+function hjAlta(){
+ const d=HJ.d,dup=S.leads.find(l=>can('leads',l)&&samePhone(l.telefono,d.tel));
+ if(dup&&confirm(`Ese teléfono ya es de «${name('leads',dup)}». Aceptar: usar ese cliente. Cancelar: crear uno nuevo.`)){HJ.l=dup.id;HJ.alta=false;return}
+ const id=uid('leads'),now=Date.now(),[n,...a]=d.cliente.split(/\s+/);
+ // Nace con esta propiedad como primer interés, llegado por la visita.
+ save('leads',id,{tipoLead:'comprador',idioma:'es',estado:'visita',nombre:n,apellidos:a.join(' '),telefono:d.tel,email:d.email,viviendaId:HJ.v,intereses:[intNew(HJ.v,now,'Visita')],ownerUid:me.uid,ownerNombre:me.nombre,fecha:new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'2-digit',year:'numeric'}),fechaISO:iso(),createdAt:now}).then(ok=>{if(ok)toast('Cliente creado')});
+ HJ.l=id;HJ.alta=false;
+}
 const hjRead=()=>document.querySelectorAll('[data-hj]').forEach(i=>HJ.d[i.dataset.hj]=i.value.trim());
 function hjPick(t){hjRead();if(t.id==='hjV')HJ.v=t.value;else HJ.l=t.value;const n=hjVals(get('leads',HJ.l),get('viviendas',HJ.v));for(const f of t.id==='hjV'?['dir','precio']:['cliente','tel','email'])HJ.d[f]=n[f];if(t.id==='hjV')HJ.d.ref='';else HJ.d.dni='';hojaStep1()}
 function hojaStep2(){
- hjRead();const d=HJ.d;if(!HJ.l||!HJ.v)return toast(HJ.v?'Elige el cliente':'Elige la propiedad');
+ hjRead();const d=HJ.d;if((!HJ.l&&!HJ.alta)||!HJ.v)return toast(HJ.v?'Elige el cliente o crea uno nuevo':'Elige la propiedad');
  for(const [f,l] of HJF){const bad=l.endsWith('*')&&!d[f]?'Completa: ':hjTxt(d[f]).length<d[f].length?'Escribe con letras latinas: ':'';if(bad){document.querySelector(`[data-hj=${f}]`).focus();return toast(bad+l.replace(' *',''))}}
+ if(HJ.alta){if(!tel(d.tel)){document.querySelector('[data-hj=tel]').focus();return toast('Escribe el teléfono del cliente nuevo')}hjAlta()}
  const row=(a,b)=>b?`<div class="line"><span class="mute small">${a}</span><span style="text-align:right;overflow-wrap:anywhere">${esc(b)}</span></div>`:'';
  modal(`<h2>Hoja de visita</h2><p class="small mute">Paso 2 de 2. El cliente lee el texto y firma con el dedo.</p>
  <section class="card" style="margin-top:12px"><h3>Inmueble visitado</h3>${row('Dirección',d.dir)+row('Referencia',d.ref)+row('Precio ofertado',d.precio)+row('Fecha y hora',fmt(d.fecha)+' - '+d.hora)+row('Asesor comercial',d.asesor)}</section>
@@ -1230,7 +1241,7 @@ document.addEventListener('click',async e=>{
  case'match':waForm('leads',get('leads',b.dataset.l),'prop',b.dataset.p);break;
  case'evNew':evForm(null,b.dataset.d);break;case'evSave':evSave(b.dataset.e);break;case'evOpen':evOpen(b.dataset.e);break;case'evEdit':evForm(EV.find(x=>x.id===b.dataset.e));break;case'evDone':evDone(b.dataset.e);break;case'evDel':evDel(b.dataset.e);break;
  case'sendProp':sendProp(r);break;case'spGo':{const l=get('leads',$('spL')?.value),v=get('viviendas',b.dataset.p);if(!l||!v)return toast('Elige un cliente');waForm('leads',l,'prop',v.id);break}
- case'hoja':hojaForm(k==='leads'?r:null,k==='viviendas'?r:null);break;case'hjCli':hjPick({id:'hjL',value:b.dataset.l});break;case'hjNext':hojaStep2();break;case'hjBack':hojaStep1();break;case'hjClear':hjPad();break;case'hjSign':hojaSign(b);break;case'hjRe':hojaSave();break;case'hjExit':hojaExit();break;
+ case'hoja':hojaForm(k==='leads'?r:null,k==='viviendas'?r:null);break;case'hjNew':hjNew();break;case'hjOld':hjRead();HJ.alta=false;Object.assign(HJ.d,{cliente:'',dni:'',tel:'',email:''});hojaStep1();$('hjQ').focus();break;case'hjCli':hjPick({id:'hjL',value:b.dataset.l});break;case'hjNext':hojaStep2();break;case'hjBack':hojaStep1();break;case'hjClear':hjPad();break;case'hjSign':hojaSign(b);break;case'hjRe':hojaSave();break;case'hjExit':hojaExit();break;
  case'hjShare':hojaSend('share');break;case'hjWa':hojaSend('wa');break;case'hjMail':hojaSend('mail');break;case'hjDown':hojaSend('down');break;case'hjDel':hojaDel(b);break;case'hjOpen':{const h=HOJAS.find(x=>x.id===b.dataset.h);if(h){HJ={de:[b.dataset.fk,b.dataset.fi]};hojaView(h)}break}
  case'inAdd':intForm(r);break;case'inEd':intForm(r,b.dataset.p);break;case'inSave':intSave(r,b.dataset.p);break;case'inDel':intDel(r,b.dataset.p);break;
  case'dMail':docMail(r);break;case'dmShare':dmShare();break;case'dmZip':dmZip();break;case'dmSent':dmSent();break;
